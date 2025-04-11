@@ -3,6 +3,7 @@ import os
 from dotenv import load_dotenv
 
 import discord
+import discord.interactions as p
 from discord.ext import commands
 
 # Load the bot token from the environment variables
@@ -68,11 +69,29 @@ async def on_ready():
 async def on_message(message):
     if message.author == bot.user:
         return
+    print(message)
     await bot.process_commands(message)
 
 @bot.command(name='hello')
 async def hello(ctx):
     await ctx.send(f'Hello {ctx.author.name}!')
+
+@bot.command(name="reserve")
+async def reserve(ctx: commands.Context) -> None:
+    class ReserveModal(discord.ui.Modal, title="Reservation Form"):
+        name: discord.ui.TextInput = discord.ui.TextInput(label="Your Name", placeholder="Enter your name")
+        date: discord.ui.TextInput = discord.ui.TextInput(label="Reservation Date", placeholder="YYYY-MM-DD")
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            await interaction.response.send_message(
+                f"Reservation confirmed for {self.name.value} on {self.date.value}!", ephemeral=True
+            )
+
+    modal: ReserveModal = ReserveModal()
+    if ctx.interaction:
+        await ctx.interaction.response.send_modal(modal)
+    else:
+        await ctx.send("This command must be used in an interaction context.")
 
 # Load commands from the commands package
 #for filename in os.listdir('./bot/commands'):
@@ -80,4 +99,5 @@ async def hello(ctx):
 #        bot.load_extension(f'commands.{filename[:-3]}')
 
 # Run the bot
-bot.run(TOKEN)
+if TOKEN:
+    bot.run(TOKEN)
