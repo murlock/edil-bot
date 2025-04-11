@@ -3,8 +3,8 @@ import os
 from dotenv import load_dotenv
 
 import discord
-import discord.interactions as p
-from discord.ext import commands
+# import discord.interactions as p
+# from discord.ext import commands
 
 # Load the bot token from the environment variables
 # Load environment variables from a .env file
@@ -59,28 +59,35 @@ intents = discord.Intents.default()
 intents.messages = True  # Enable message-related events
 intents.message_content = True  # Required for processing message content
 
-bot = commands.Bot(command_prefix='/', intents=intents)
+#bot = commands.Bot(command_prefix='/', intents=intents)
+bot = discord.Bot(intents=intents)
 
 @bot.event
 async def on_ready():
     print(f'Logged in as {bot.user.name} - {bot.user.id}')
 
-@bot.event
-async def on_message(message):
-    if message.author == bot.user:
-        return
-    print(message)
-    await bot.process_commands(message)
+#@bot.event
+#async def on_message(message):
+#    if message.author == bot.user:
+#        return
+#    print(message)
+#    await bot.process_application_commands(message)
 
-@bot.command(name='hello')
+@bot.slash_command(name='hello')
 async def hello(ctx):
+    print("hello")
     await ctx.send(f'Hello {ctx.author.name}!')
 
-@bot.command(name="reserve")
-async def reserve(ctx: commands.Context) -> None:
-    class ReserveModal(discord.ui.Modal, title="Reservation Form"):
-        name: discord.ui.TextInput = discord.ui.TextInput(label="Your Name", placeholder="Enter your name")
-        date: discord.ui.TextInput = discord.ui.TextInput(label="Reservation Date", placeholder="YYYY-MM-DD")
+@bot.slash_command()    
+async def reserve(ctx: discord.ApplicationContext, description="Reserve") -> None:
+    class ReserveModal(discord.ui.Modal):
+        def __init__(self, *args, **kwargs):
+            print(args, kwargs)
+            super().__init__(title="dodod")
+            self.name = discord.ui.InputText(label="Your Name", placeholder="Enter your name")
+            self.date = discord.ui.InputText(label="Reservation Date", placeholder="YYYY-MM-DD")
+            self.add_item(self.name)
+            self.add_item(self.date)
 
         async def on_submit(self, interaction: discord.Interaction) -> None:
             await interaction.response.send_message(
@@ -88,10 +95,7 @@ async def reserve(ctx: commands.Context) -> None:
             )
 
     modal: ReserveModal = ReserveModal()
-    if ctx.interaction:
-        await ctx.interaction.response.send_modal(modal)
-    else:
-        await ctx.send("This command must be used in an interaction context.")
+    await ctx.send_modal(modal)
 
 # Load commands from the commands package
 #for filename in os.listdir('./bot/commands'):
