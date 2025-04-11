@@ -51,12 +51,12 @@ If your bot needs access to privileged intents (like GUILD_MEMBERS or MESSAGE_CO
 """
     pass
 
+# intents.guilds = True    # Enable guild-related events
 
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
 intents.messages = True  # Enable message-related events
-# intents.guilds = True    # Enable guild-related events
-# intents.message_content = True  # Required for processing message content
+intents.message_content = True  # Required for processing message content
 
 bot = commands.Bot(command_prefix='!', intents=intents)
 
@@ -69,6 +69,10 @@ async def on_message(message):
     if message.author == bot.user:
         return
     await bot.process_commands(message)
+
+@bot.command(name='hello')
+async def hello(ctx):
+    await ctx.send(f'Hello {ctx.author.name}!')
 
 # Load commands from the commands package
 #for filename in os.listdir('./bot/commands'):
