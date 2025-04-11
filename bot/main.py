@@ -83,16 +83,39 @@ async def reserve(ctx: discord.ApplicationContext, description="Reserve") -> Non
     class ReserveModal(discord.ui.Modal):
         def __init__(self, *args, **kwargs):
             print(args, kwargs)
-            super().__init__(title="dodod")
+            super().__init__(title="")
             self.name = discord.ui.InputText(label="Your Name", placeholder="Enter your name")
             self.date = discord.ui.InputText(label="Reservation Date", placeholder="YYYY-MM-DD")
             self.add_item(self.name)
             self.add_item(self.date)
 
-        async def on_submit(self, interaction: discord.Interaction) -> None:
+        async def callback(self, interaction: discord.Interaction) -> None:
+            print("called on callback")
             await interaction.response.send_message(
                 f"Reservation confirmed for {self.name.value} on {self.date.value}!", ephemeral=True
             )
+            # not sure if ctx is still correct !
+            # or use interaction.context ?
+            thread = await ctx.send("Thread X")
+
+
+            channel = bot.get_channel("1235935409033314325") # define this!
+            # channel is none 🤔
+            x = await channel.create_thread(name="xxxx", auto_archive_duration=50)
+            print(x)
+
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            print("called on submit")
+            #dd no tested !
+            message = await interaction.response.send_message(
+                f"Reservation confirmed for {self.name.value} on {self.date.value}!", ephemeral=True
+            )
+            # not tested, not sure if ctx is still correct !
+            # or use interaction.context ?
+            thread = await ctx.send("Thread X")
+            # not tested !
+            await thread.create_thread(name="xxxx", auto_archive_duration=50)
 
     modal: ReserveModal = ReserveModal()
     await ctx.send_modal(modal)
