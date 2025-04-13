@@ -2,7 +2,13 @@ VENV_DIR := .venv
 
 install:
 	uv venv $(VENV_DIR)
-	uv pip install -r requirements.txt     
+
+check:
+	uvx ruff check bot/
+	uvx flake8 bot/
+
+black:
+	uvx black bot/
 
 clean:
 	rm -rf $(VENV_DIR)
