@@ -1,4 +1,8 @@
 import os
+import logging
+
+# Set up logging
+logging.basicConfig(level=logging.INFO)
 
 from dotenv import load_dotenv
 
@@ -12,6 +16,7 @@ import discord
 load_dotenv()
 
 TOKEN = os.getenv("DISCORD_TOKEN")
+EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", -1))
 
 
 # intents.guilds = True    # Enable guild-related events
@@ -22,11 +27,13 @@ intents.messages = True  # Enable message-related events
 intents.message_content = True  # Required for processing message content
 
 # bot = commands.Bot(command_prefix='/', intents=intents)
-bot = discord.Bot(intents=intents)
+bot: discord.Bot = discord.Bot(intents=intents)
 
 
 @bot.event
-async def on_ready():
+async def on_ready() -> None:
+    if bot.user is None:
+        return
     print(f"Logged in as {bot.user.name} - {bot.user.id}")
 
 
@@ -38,18 +45,17 @@ async def on_ready():
 #    await bot.process_application_commands(message)
 
 
-@bot.slash_command(name="hello")
-async def hello(ctx):
+@bot.slash_command()
+async def hello(ctx: discord.ApplicationContext, description: str="Greet the bot") -> None:
     print("hello")
     await ctx.send(f"Hello {ctx.author.name}!")
 
 
 @bot.slash_command()
-async def reserve(ctx: discord.ApplicationContext, description="Reserve") -> None:
+async def reserve(ctx: discord.ApplicationContext, description: str="Reserve") -> None:
     class ReserveModal(discord.ui.Modal):
-        def __init__(self, *args, **kwargs):
-            print(args, kwargs)
-            super().__init__(title="")
+        def __init__(self) -> None:
+            super().__init__(title="Reserve")
             self.name = discord.ui.InputText(
                 label="Your Name", placeholder="Enter your name"
             )
@@ -60,7 +66,6 @@ async def reserve(ctx: discord.ApplicationContext, description="Reserve") -> Non
             self.add_item(self.date)
 
         async def callback(self, interaction: discord.Interaction) -> None:
-            print("called on callback")
             await interaction.response.send_message(
                 f"Reservation confirmed for {self.name.value} on {self.date.value}!",
                 ephemeral=True,
@@ -69,23 +74,30 @@ async def reserve(ctx: discord.ApplicationContext, description="Reserve") -> Non
             # or use interaction.context ?
             thread = await ctx.send("Thread X")
 
-            channel = bot.get_channel("1235935409033314325")  # define this!
-            # channel is none 🤔
-            x = await channel.create_thread(name="xxxx", auto_archive_duration=50)
-            print(x)
+            channel = bot.get_channel(EVENTS_CHANNEL_ID)
+            if channel is None:
+                print(
+                    f"Channel with ID {EVENTS_CHANNEL_ID} not found. Please verify the ID and ensure the bot has access."
+                )
+                return
+            if isinstance(channel, discord.abc.PrivateChannel) or channel.type != discord.ChannelType.forum:
+                print(
+                    f"Channel with ID {EVENTS_CHANNEL_ID} is not a forum channel. Please ensure the channel is configured as a forum."
+                )
+                return
+            forum: discord.ForumChannel = channel  # type: ignore
+            if not forum.permissions_for(forum.guild.me).create_public_threads:
+                print(
+                    "Bot lacks the 'Create Public Threads' permission in this forum channel."
+                )
+                return
 
-        async def on_submit(self, interaction: discord.Interaction) -> None:
-            print("called on submit")
-            # dd no tested !
-            message = await interaction.response.send_message(
-                f"Reservation confirmed for {self.name.value} on {self.date.value}!",
-                ephemeral=True,
+            x = await forum.create_thread(
+                name=f"Reservation Thread for {self.name.value} by {ctx.author.name}",
+                content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
+                auto_archive_duration=60,
             )
-            # not tested, not sure if ctx is still correct !
-            # or use interaction.context ?
-            thread = await ctx.send("Thread X")
-            # not tested !
-            await thread.create_thread(name="xxxx", auto_archive_duration=50)
+            print(x)
 
     modal: ReserveModal = ReserveModal()
     await ctx.send_modal(modal)

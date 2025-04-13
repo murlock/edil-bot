@@ -7,6 +7,9 @@ check:
 	uvx ruff check bot/
 	uvx flake8 bot/
 
+mypy:
+	uv run mypy bot/ $(ARGS)
+
 black:
 	uvx black bot/
 
