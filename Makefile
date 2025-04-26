@@ -13,7 +13,7 @@ clean:
 	rm -rf $(VENV_DIR)
 
 gitleaks:
-	gitleaks detect --report-path gitleaks.json
+	gitleaks detect --report-path gitleaks.json -v
 
 precommit:
 	uv run pre-commit install
