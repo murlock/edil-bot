@@ -13,7 +13,7 @@ load_dotenv(verbose=True)
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", -1))
-GUILDS_ID = os.getenv("GUILDS_ID", "").split(",")
+GUILD_IDS = os.getenv("GUILD_IDS", "").split(",")
 
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
@@ -31,108 +31,220 @@ async def on_ready() -> None:
     print(f"Logged in as {bot.user.name} - {bot.user.id}")
 
 
-@bot.slash_command(description="Dis bonjour au bot", guild_ids=[1047195811374714971])
+@bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
-    print("hello")
-    await ctx.send(f"Hello {ctx.author.name}!")
+    # await ctx.send(f"Hello {ctx.author.name}!")
+    await ctx.response.send_message(
+        f"Hello {ctx.author.name}! in f{ctx.guild.name} f{ctx.channel.type}!",
+        ephemeral=True,
+    )
+    print(ctx.channel.id, ctx.channel.type)
 
 
-a = """
-                # Créer un View avec un bouton pour réessayer
-                view = discord.ui.View()
+def get_channel() -> discord.ForumChannel | None:
+    print("Checking...")
+    channel = bot.get_channel(EVENTS_CHANNEL_ID)
+    if channel is None:
+        print(
+            f"Channel with ID {EVENTS_CHANNEL_ID} not found. Please verify the ID and ensure the bot has access."
+        )
+        return None
+    if isinstance(channel, discord.abc.PrivateChannel) or channel.type != discord.ChannelType.forum:
+        print(
+            f"Channel with ID {EVENTS_CHANNEL_ID} is not a forum channel. Please ensure the channel is configured as a forum."
+        )
+        return None
+    forum: discord.ForumChannel = channel  # type: ignore
+    return forum
 
+
+class ReservationModal(discord.ui.Modal):
+    def __init__(self, author: str, **kwargs) -> None:
+        super().__init__(title="Reservation à l'EDIL")
+        self.author = author
+        self.name = discord.ui.InputText(
+            label="Titre de l'évènement", placeholder="Titre", value=kwargs.get("name")
+        )
+        self.date = discord.ui.InputText(
+            label="Date",
+            placeholder="YYYY-MM-DD",
+            value=kwargs.get("date"),
+            style=discord.InputTextStyle.short,
+        )
+        self.start = discord.ui.InputText(
+            label="Début",
+            placeholder="HH:MM",
+            value=kwargs.get("start"),
+            style=discord.InputTextStyle.short,
+        )
+        self.end = discord.ui.InputText(
+            label="Fin",
+            placeholder="HH:MM",
+            value=kwargs.get("end"),
+            style=discord.InputTextStyle.short,
+        )
+        self.comment = discord.ui.InputText(
+            label="Commentaire",
+            value=kwargs.get("comment"),
+            style=discord.InputTextStyle.multiline,
+        )
+        self.add_item(self.name)
+        self.add_item(self.date)
+        self.add_item(self.start)
+        self.add_item(self.end)
+
+    def get_errors(self) -> list[str]:
+        errors: list[str] = []
+        try:
+            if not self.name.value or len(self.name.value) < 3:
+                errors.append("Name must be at least 3 characters long.")
+            try:
+                date = datetime.datetime.strptime(self.date.value or "", "%Y-%m-%d")
+                if date < datetime.datetime.now():
+                    errors.append("Date must be in the future.")
+            except ValueError:
+                errors.append("Date must be in the format YYYY-MM-DD.")
+            if not self.start.value or not self.end.value:
+                errors.append("Start and end times must be provided.")
+            else:
+                try:
+                    start_time = datetime.datetime.strptime(self.start.value or "", "%H:%M")
+                    end_time = datetime.datetime.strptime(self.end.value or "", "%H:%M")
+                    if start_time >= end_time:
+                        errors.append("Start time must be before end time.")
+                except ValueError:
+                    errors.append("Start and end times must be in the format HH:MM.")
+        except Exception:
+            logging.exception("An error occurred while processing the reservation.")
+            errors.append("An error occurred, please contact an admin")
+        return errors
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        errors = self.get_errors()
+        if errors:
+            logging.error(f"Errors: {errors}")
+            # Créer un View avec un bouton pour réessayer
+
+            class MyView(discord.ui.View):
+                def __init__(self, params):
+                    super().__init__()
+                    self.params = params
+
+                # view = discord.ui.View()
                 @discord.ui.button(label="Corriger les données", style=discord.ButtonStyle.primary)
-                async def retry_button(b_interaction):
+                async def retry_button(self, button, interaction: discord.Interaction):
                     # Créer une nouvelle modal
-                    new_modal = MyModal(title="Corrigez vos données")
-                    new_modal.children[0].default = value
-                    await b_interaction.response.send_modal(new_modal)
+                    new_modal = ReservationModal(
+                        author=self.params["author"],
+                        name=self.params["name"],
+                        date=self.params["date"],
+                        start=self.params["start"],
+                        end=self.params["end"],
+                    )
+                    # new_modal.children[0].default = value
+                    await interaction.response.send_modal(new_modal)
 
-                view.add_item(retry_button)
+            # view.add_item(retry_button)
+            params = {
+                "author": self.author,
+                "name": self.name.value,
+                "date": self.date.value,
+                "start": self.start.value,
+                "end": self.end.value,
+            }
 
-                await interaction.response.send_message(
-                    "Données invalides. Veuillez cliquer pour corriger.",
-                    view=view,
-                    ephemeral=True
-                )
-"""
+            await interaction.response.send_message(
+                "Données invalides. Veuillez cliquer pour corriger.", view=MyView(params), ephemeral=True
+            )
+            return
+
+        await interaction.response.send_message(
+            f"Reservation confirmed for {self.name.value} on {self.date.value}!",
+            ephemeral=True,
+        )
+        # not sure if ctx is still correct !
+        # or use interaction.context ?
+        # thread = await ctx.send("Thread X")
+
+        forum = get_channel()
+        if forum is None:
+            logging.error("Channel not found.")
+            return
+        if not forum.permissions_for(forum.guild.me).create_public_threads:
+            print("Bot lacks the 'Create Public Threads' permission in this forum channel.")
+            return
+
+        thread = await forum.create_thread(
+            name=f"Reservation Thread for {self.name.value} by {self.author}",
+            content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
+            auto_archive_duration=60,
+        )
+        print(thread, thread.id)
 
 
 @bot.slash_command(
-    guild_ids=[1047195811374714971],  # Specify the guild  (aka Server ID) ID for testing
+    name="reservation",
     description="Reserve un créneau à l'EDIL",
+    guild_ids=GUILD_IDS,  # Specify the guild  (aka Server ID) ID for testing
 )
 async def reserve(
     ctx: discord.ApplicationContext,
 ) -> None:
-    class ReserveModal(discord.ui.Modal):
-        def __init__(self) -> None:
-            super().__init__(title="Reserve")
-            self.name = discord.ui.InputText(label="Your Name", placeholder="Enter your name")
-            self.date = discord.ui.InputText(label="Date", placeholder="YYYY-MM-DD")
-            self.start = discord.ui.InputText(label="Début", placeholder="HH:MM")
-            self.end = discord.ui.InputText(label="Fin", placeholder="HH:MM")
-            self.add_item(self.name)
-            self.add_item(self.date)
-            self.add_item(self.start)
-            self.add_item(self.end)
-
-        def get_errors(self) -> list[str]:
-            errors: list[str] = []
-            if len(self.name.value) < 3:
-                errors.append("Name must be at least 3 characters long.")
-            date = datetime.datetime.strptime(self.date.value, "%Y-%m-%d")
-            if date < datetime.datetime.now():
-                errors.append("Date must be in the future.")
-            if not self.start.value or not self.end.value:
-                errors.append("Start and end times must be provided.")
-            try:
-                start_time = datetime.datetime.strptime(self.start.value, "%H:%M")
-                end_time = datetime.datetime.strptime(self.end.value, "%H:%M")
-                if start_time >= end_time:
-                    errors.append("Start time must be before end time.")
-            except ValueError:
-                errors.append("Invalid time format. Use HH:MM.")
-            return errors
-
-        async def callback(self, interaction: discord.Interaction) -> None:
-            errors = self.get_errors()
-            if errors:
-                return
-
-            await interaction.response.send_message(
-                f"Reservation confirmed for {self.name.value} on {self.date.value}!",
-                ephemeral=True,
-            )
-            # not sure if ctx is still correct !
-            # or use interaction.context ?
-            # thread = await ctx.send("Thread X")
-
-            channel = bot.get_channel(EVENTS_CHANNEL_ID)
-            if channel is None:
-                print(
-                    f"Channel with ID {EVENTS_CHANNEL_ID} not found. Please verify the ID and ensure the bot has access."
-                )
-                return
-            if isinstance(channel, discord.abc.PrivateChannel) or channel.type != discord.ChannelType.forum:
-                print(
-                    f"Channel with ID {EVENTS_CHANNEL_ID} is not a forum channel. Please ensure the channel is configured as a forum."
-                )
-                return
-            forum: discord.ForumChannel = channel  # type: ignore
-            if not forum.permissions_for(forum.guild.me).create_public_threads:
-                print("Bot lacks the 'Create Public Threads' permission in this forum channel.")
-                return
-
-            x = await forum.create_thread(
-                name=f"Reservation Thread for {self.name.value} by {ctx.author.name}",
-                content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
-                auto_archive_duration=60,
-            )
-            print(x)
-
-    modal: ReserveModal = ReserveModal()
+    modal: ReservationModal = ReservationModal(author=ctx.author.name)
     await ctx.send_modal(modal)
+
+
+@bot.slash_command(
+    name="annulation",
+    description="Annulation de la réservation",
+    guild_ids=GUILD_IDS,
+)
+async def cancel(ctx: discord.ApplicationContext) -> None:
+    if ctx.channel is None:
+        await ctx.response.send_message(
+            "Pas de channel !",
+            ephemeral=True,
+        )
+        return
+    if ctx.channel.type != discord.ChannelType.public_thread:
+        await ctx.response.send_message(
+            "Pas le bon type de channel !",
+            ephemeral=True,
+        )
+        print("Channel is not a forum channel.")
+        return
+    # await ctx.send(f"Hello {ctx.author.name}!")
+    print(ctx.channel.id, ctx.channel.type)
+    thread = ctx.bot.get_channel(ctx.channel.id)
+    if thread is None:
+        await ctx.response.send_message(
+            "Thread not found !",
+            ephemeral=True,
+        )
+        return
+    if not isinstance(thread, discord.Thread):
+        await ctx.response.send_message(
+            "Thread not found !",
+            ephemeral=True,
+        )
+        return
+    if ctx.bot.user is None:
+        await ctx.response.send_message(
+            "Bot user not found !",
+            ephemeral=True,
+        )
+        return
+    if thread.owner_id != ctx.bot.user.id:
+        await ctx.response.send_message(
+            "Vous n'êtes pas le propriétaire du thread !",
+            ephemeral=True,
+        )
+        return
+    await thread.delete()
+    await ctx.response.send_message(
+        "Thread found !",
+        ephemeral=True,
+    )
 
 
 def main() -> None:

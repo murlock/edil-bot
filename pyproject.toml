@@ -13,6 +13,12 @@ dependencies = [
 line-length = 112
 indent-width = 4
 
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ruff.analyze]
+detect-string-imports = true
+
 [tool.ruff.lint]
 # Enable Pyflakes (`F`) and a subset of the pycodestyle (`E`)  codes by default.
 # Unlike Flake8, Ruff doesn't enable pycodestyle warnings (`W`) or
