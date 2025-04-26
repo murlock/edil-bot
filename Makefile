@@ -12,5 +12,8 @@ mypy:
 clean:
 	rm -rf $(VENV_DIR)
 
+gitleaks:
+	gitleaks detect --report-path gitleaks.json
+
 precommit:
 	uv run pre-commit install
