@@ -11,3 +11,6 @@ mypy:
 
 clean:
 	rm -rf $(VENV_DIR)
+
+precommit:
+	uv run pre-commit install
