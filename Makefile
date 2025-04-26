@@ -4,6 +4,7 @@ install:
 	uv venv $(VENV_DIR)
 
 check:
+	uvx ruff format bot/
 	uvx ruff check bot/
 
 mypy:
