@@ -1,2 +1,3 @@
 gitleaks.json
 .env.test
+.env
