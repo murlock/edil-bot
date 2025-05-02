@@ -18,3 +18,6 @@ gitleaks:
 
 precommit:
 	uv run pre-commit install
+
+upgrade:
+	uv lock --upgrade
