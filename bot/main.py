@@ -5,9 +5,9 @@ import os
 import discord
 from dotenv import load_dotenv
 
+from .wordpress import Wordpress
+
 logging.basicConfig(level=logging.INFO)
-
-
 load_dotenv(verbose=True)
 
 
@@ -22,6 +22,11 @@ intents.messages = True  # Enable message-related events
 # intents.message_content = True  # Required for processing message content, is it needed
 
 bot: discord.Bot = discord.Bot(intents=intents)
+wordpress: Wordpress = Wordpress(
+    url=os.getenv("WP_URL", ""),
+    username=os.getenv("WP_USERNAME", ""),
+    app_password=os.getenv("WP_APP_PASSWORD", ""),
+)
 
 
 @bot.event
@@ -33,7 +38,6 @@ async def on_ready() -> None:
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
-    # await ctx.send(f"Hello {ctx.author.name}!")
     await ctx.response.send_message(
         f"Hello {ctx.author.name}! in f{ctx.guild.name} f{ctx.channel.type}!",
         ephemeral=True,
@@ -92,6 +96,7 @@ class ReservationModal(discord.ui.Modal):
         self.add_item(self.date)
         self.add_item(self.start)
         self.add_item(self.end)
+        self.add_item(self.comment)
 
     def get_errors(self) -> list[str]:
         errors: list[str] = []
@@ -140,6 +145,7 @@ class ReservationModal(discord.ui.Modal):
                         date=self.params["date"],
                         start=self.params["start"],
                         end=self.params["end"],
+                        comment=self.params["comment"],
                     )
                     # new_modal.children[0].default = value
                     await interaction.response.send_modal(new_modal)
@@ -151,6 +157,7 @@ class ReservationModal(discord.ui.Modal):
                 "date": self.date.value,
                 "start": self.start.value,
                 "end": self.end.value,
+                "comment": self.comment.value,
             }
 
             await interaction.response.send_message(
@@ -162,9 +169,6 @@ class ReservationModal(discord.ui.Modal):
             f"Reservation confirmed for {self.name.value} on {self.date.value}!",
             ephemeral=True,
         )
-        # not sure if ctx is still correct !
-        # or use interaction.context ?
-        # thread = await ctx.send("Thread X")
 
         forum = get_channel()
         if forum is None:
@@ -180,6 +184,26 @@ class ReservationModal(discord.ui.Modal):
             auto_archive_duration=60,
         )
         print(thread, thread.id)
+
+        # Retrieve the link to the thread
+        thread_link = thread.jump_url
+        print(f"Thread link: {thread_link}")
+
+        # Optionally, send the link back to the user
+        await interaction.followup.send(
+            f"Reservation thread created: [Click here to view it]({thread_link})",
+            ephemeral=True,
+        )
+
+
+        description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
+        await wordpress.create_calendar_event(
+            title=self.name.value or "Reservation",
+            start_date=f"{self.date.value}T{self.start.value}",
+            end_date=f"{self.date.value}T{self.end.value}",
+            description=description,
+            location="EDIL",
+        )
 
 
 @bot.slash_command(
@@ -218,13 +242,13 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     thread = ctx.bot.get_channel(ctx.channel.id)
     if thread is None:
         await ctx.response.send_message(
-            "Thread not found !",
+            "Element non trouvé !",
             ephemeral=True,
         )
         return
     if not isinstance(thread, discord.Thread):
         await ctx.response.send_message(
-            "Thread not found !",
+            "Ce n'est pas un thread !",
             ephemeral=True,
         )
         return
@@ -242,7 +266,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
         return
     await thread.delete()
     await ctx.response.send_message(
-        "Thread found !",
+        "Thread effacé !",
         ephemeral=True,
     )
 

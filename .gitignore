@@ -1,3 +1,4 @@
 gitleaks.json
 .env.test
 .env
+__pycache__
