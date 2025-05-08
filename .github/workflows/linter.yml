@@ -30,3 +30,7 @@ jobs:
               run: |
                 make check
                 make mypy
+
+            - name: Run test
+              run: |
+                make tests
