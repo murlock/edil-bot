@@ -2,3 +2,4 @@ gitleaks.json
 .env.test
 .env
 __pycache__
+.mypy_cache

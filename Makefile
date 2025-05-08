@@ -4,11 +4,14 @@ install:
 	uv venv $(VENV_DIR)
 
 check:
-	uvx ruff format bot/
-	uvx ruff check bot/
+	uvx ruff format bot/ tests/
+	uvx ruff check bot/ tests/
 
 mypy:
-	uv run mypy bot/ $(ARGS)
+	uv run mypy bot/ tests/ $(ARGS)
+
+run:
+	uv run -m bot.main $(ARGS)
 
 clean:
 	rm -rf $(VENV_DIR)
@@ -21,3 +24,7 @@ precommit:
 
 upgrade:
 	uv lock --upgrade
+
+.PHONY: tests
+tests:
+	uv run pytest tests/

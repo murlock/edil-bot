@@ -5,6 +5,7 @@ import os
 import discord
 from dotenv import load_dotenv
 
+from .forms import MyView
 from .wordpress import Wordpress
 
 logging.basicConfig(level=logging.INFO)
@@ -27,6 +28,8 @@ wordpress: Wordpress = Wordpress(
     username=os.getenv("WP_USERNAME", ""),
     app_password=os.getenv("WP_APP_PASSWORD", ""),
 )
+
+EVENT_WORPDPRESS_ID = {}
 
 
 @bot.event
@@ -63,7 +66,7 @@ def get_channel() -> discord.ForumChannel | None:
 
 
 class ReservationModal(discord.ui.Modal):
-    def __init__(self, author: str, **kwargs) -> None:
+    def __init__(self, author: str, **kwargs: str | None) -> None:
         super().__init__(title="Reservation à l'EDIL")
         self.author = author
         self.name = discord.ui.InputText(
@@ -129,27 +132,6 @@ class ReservationModal(discord.ui.Modal):
         if errors:
             logging.error(f"Errors: {errors}")
             # Créer un View avec un bouton pour réessayer
-
-            class MyView(discord.ui.View):
-                def __init__(self, params):
-                    super().__init__()
-                    self.params = params
-
-                # view = discord.ui.View()
-                @discord.ui.button(label="Corriger les données", style=discord.ButtonStyle.primary)
-                async def retry_button(self, button, interaction: discord.Interaction):
-                    # Créer une nouvelle modal
-                    new_modal = ReservationModal(
-                        author=self.params["author"],
-                        name=self.params["name"],
-                        date=self.params["date"],
-                        start=self.params["start"],
-                        end=self.params["end"],
-                        comment=self.params["comment"],
-                    )
-                    # new_modal.children[0].default = value
-                    await interaction.response.send_modal(new_modal)
-
             # view.add_item(retry_button)
             params = {
                 "author": self.author,
@@ -161,7 +143,9 @@ class ReservationModal(discord.ui.Modal):
             }
 
             await interaction.response.send_message(
-                "Données invalides. Veuillez cliquer pour corriger.", view=MyView(params), ephemeral=True
+                "Données invalides. Veuillez cliquer pour corriger.",
+                view=MyView(params, modal=ReservationModal),
+                ephemeral=True,
             )
             return
 
@@ -195,15 +179,15 @@ class ReservationModal(discord.ui.Modal):
             ephemeral=True,
         )
 
-
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
-        await wordpress.create_calendar_event(
+        event = await wordpress.create_calendar_event(
             title=self.name.value or "Reservation",
             start_date=f"{self.date.value}T{self.start.value}",
             end_date=f"{self.date.value}T{self.end.value}",
             description=description,
-            location="EDIL",
+            location=152,
         )
+        EVENT_WORPDPRESS_ID[thread.id] = event.id
 
 
 @bot.slash_command(
@@ -237,7 +221,6 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
         )
         print("Channel is not a forum channel.")
         return
-    # await ctx.send(f"Hello {ctx.author.name}!")
     print(ctx.channel.id, ctx.channel.type)
     thread = ctx.bot.get_channel(ctx.channel.id)
     if thread is None:
@@ -264,11 +247,21 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             ephemeral=True,
         )
         return
+    if thread.id not in EVENT_WORPDPRESS_ID:
+        await ctx.response.send_message(
+            "Pas d'évènement WordPress associé !",
+            ephemeral=True,
+        )
+        return
     await thread.delete()
-    await ctx.response.send_message(
-        "Thread effacé !",
-        ephemeral=True,
-    )
+    # this is not possible as we have deleted the thread
+    # await ctx.response.send_message(
+    #    "Thread effacé !",
+    #    ephemeral=True,
+    # )
+
+    await wordpress.delete_calendar_event(EVENT_WORPDPRESS_ID[thread.id])
+    del EVENT_WORPDPRESS_ID[thread.id]
 
 
 def main() -> None:

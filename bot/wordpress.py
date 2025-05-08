@@ -3,6 +3,7 @@ import datetime
 import logging
 import os
 from dataclasses import dataclass
+from typing import Any
 
 import aiohttp
 import dotenv
@@ -14,31 +15,42 @@ logging.basicConfig(level=logging.DEBUG)
 @dataclass
 class EventCalendar:
     id: int
-    slug: str
+    url: str
 
 
 class Wordpress:
-    def __init__(self, url: str, username: str, app_password: str) -> None:
+    def __init__(self, url: str, username: str, app_password: str, verbose: bool = False) -> None:
         self.url = url
         self.username = username
         self.app_password = app_password
         self.base_url = f"{url}/wp-json"
         # https://qualif.edil33.fr/wp-json/tribe/events/v1/events
         self.auth = aiohttp.BasicAuth(login=self.username, password=self.app_password)
+        self.verbose = verbose
 
-    def _get_trace_config(self):
+    def _get_trace_config(self) -> list[aiohttp.TraceConfig]:
         """Create a TraceConfig to log HTTP requests and responses."""
+        if not self.verbose:
+            return []
+
         trace_config = aiohttp.TraceConfig()
 
-        async def on_request_start(session, trace_config_ctx, params):
-            logging.debug(f"Request: {params.method} {params.url}")
+        # async def on_request_start(session: Any, trace_config_ctx: Any, params: Any) -> None:
+        #     logging.debug(f"Request: {params.method} {params.url}")
 
-        async def on_request_end(session, trace_config_ctx, params):
+        async def on_request_end(session: Any, trace_config_ctx: Any, params: Any) -> None:
             logging.debug(f"Response: {params.method} {params.url} -> {params.response.status}")
 
-        trace_config.on_request_start.append(on_request_start)
+        # trace_config.on_request_start.append(on_request_start)
         trace_config.on_request_end.append(on_request_end)
-        return trace_config
+        return [trace_config]
+
+    def _create_event_from_response(self, data: dict[str, Any]) -> EventCalendar:
+        """Create an EventCalendar object from the response data."""
+        return EventCalendar(
+            id=data["id"],
+            url=data["url"],
+        )
 
     async def create_calendar_event(
         self,
@@ -46,30 +58,32 @@ class Wordpress:
         start_date: str,
         end_date: str,
         description: str,  # optional but...
-        location: str,
+        location: int,
         status: str = "publish",
-    ) -> dict:
+    ) -> EventCalendar:
         url = f"{self.base_url}/tribe/events/v1/events"
         data = {
             "title": title,
             "start_date": start_date,
             "end_date": end_date,
             "description": description,
-            "location": location,
+            "venue": location,
             "status": status,
+            "show_map": True,
+            "show_map_link": True,
         }
-        trace_config = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=[trace_config]) as session:
+        traces = self._get_trace_config()
+        async with aiohttp.ClientSession(trace_configs=traces) as session:
             async with session.post(url, json=data, auth=self.auth) as response:
                 if response.status == 201:
-                    return await response.json()
-                else:
-                    raise Exception(f"Failed to create event: {response.status}")
+                    data = await response.json()
+                    return self._create_event_from_response(data)
+                raise Exception(f"Failed to create event: {response.status}")
 
     async def delete_calendar_event(self, event_id: int) -> None:
-        url = f"{self.base_url}/events/{event_id}"
-        trace_config = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=[trace_config]) as session:
+        url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
+        traces = self._get_trace_config()
+        async with aiohttp.ClientSession(trace_configs=traces) as session:
             async with session.delete(url, auth=self.auth) as response:
                 if response.status == 200:
                     return await response.json()
@@ -79,10 +93,10 @@ class Wordpress:
 
 async def main():
     dotenv.load_dotenv(verbose=True)
-    url = "https://qualif.edil33.fr"
-    username = "murlock"
-    app_password = os.getenv("WP_APP")
-    wp = Wordpress(url, username=username, app_password=app_password)
+    url = os.getenv("WP_URL", "")
+    username = os.getenv("WP_USERNAME", "")
+    app_password = os.getenv("WP_APP_PASSWORD", "")
+    wp = Wordpress(url, username=username, app_password=app_password, verbose=True)
 
     now = datetime.datetime.now()
     start = now.strftime(r"%Y/%m/%d") + "T16:00"
@@ -95,11 +109,17 @@ async def main():
             start_date=start,
             end_date=end,
             description="This is a test event.",
-            location="Online",
+            location=152,
         )
         print("Event created:", event)
     except Exception as e:
         print(e)
+        raise
+
+    input("press enter to delete the event")
+
+    await wp.delete_calendar_event(event.id)
+    print("Event deleted:", event.id)
 
 
 if __name__ == "__main__":
