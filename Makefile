@@ -24,7 +24,7 @@ precommit:
 
 upgrade:
 	uv lock --upgrade
+	uv sync --all-groups
 
-.PHONY: tests
-tests:
+test:
 	uv run pytest tests/
