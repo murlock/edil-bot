@@ -3,12 +3,17 @@ VENV_DIR := .venv
 install:
 	uv venv $(VENV_DIR)
 
-check:
+check: uvx pylint
+
+uvx:
 	uvx ruff format bot/ tests/
 	uvx ruff check bot/ tests/
 
 mypy:
 	uv run mypy bot/ tests/ $(ARGS)
+
+pylint:
+	uv run pylint bot/ tests/
 
 run:
 	uv run -m bot.main $(ARGS)

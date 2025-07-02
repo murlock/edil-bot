@@ -9,7 +9,7 @@ class MyView(discord.ui.View):
 
     # view = discord.ui.View()
     @discord.ui.button(label="Corriger les données", style=discord.ButtonStyle.primary)
-    async def retry_button(self, button, interaction: discord.Interaction):
+    async def retry_button(self, _button, interaction: discord.Interaction):
         # Créer une nouvelle modal
         new_modal = self.modal(
             author=self.params["author"],

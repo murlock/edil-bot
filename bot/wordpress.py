@@ -18,6 +18,10 @@ class EventCalendar:
     url: str
 
 
+class BotException(Exception):
+    pass
+
+
 class Wordpress:
     def __init__(self, url: str, username: str, app_password: str, verbose: bool = False) -> None:
         self.url = url
@@ -38,8 +42,8 @@ class Wordpress:
         # async def on_request_start(session: Any, trace_config_ctx: Any, params: Any) -> None:
         #     logging.debug(f"Request: {params.method} {params.url}")
 
-        async def on_request_end(session: Any, trace_config_ctx: Any, params: Any) -> None:
-            logging.debug(f"Response: {params.method} {params.url} -> {params.response.status}")
+        async def on_request_end(_session: Any, _trace_config_ctx: Any, params: Any) -> None:
+            logging.debug("Response: %s %s -> %d", params.method, params.url, params.response.status)
 
         # trace_config.on_request_start.append(on_request_start)
         trace_config.on_request_end.append(on_request_end)
@@ -78,7 +82,7 @@ class Wordpress:
                 if response.status == 201:
                     data = await response.json()
                     return self._create_event_from_response(data)
-                raise Exception(f"Failed to create event: {response.status}")
+                raise BotException(f"Failed to create event: {response.status}")
 
     async def delete_calendar_event(self, event_id: int) -> None:
         url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
@@ -87,8 +91,7 @@ class Wordpress:
             async with session.delete(url, auth=self.auth) as response:
                 if response.status == 200:
                     return await response.json()
-                else:
-                    raise Exception(f"Failed to delete event: {response.status}")
+                raise BotException(f"Failed to delete event: {response.status}")
 
 
 async def main():
@@ -112,6 +115,8 @@ async def main():
             location=152,
         )
         print("Event created:", event)
+    except BotException as e:
+        print("==> bot has met an error", e)
     except Exception as e:
         print(e)
         raise

@@ -13,7 +13,7 @@ load_dotenv(verbose=True)
 
 
 TOKEN = os.getenv("DISCORD_TOKEN")
-EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", -1))
+EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
 GUILD_IDS = os.getenv("GUILD_IDS", "").split(",")
 
 # Set up the bot with a command prefix
@@ -130,7 +130,7 @@ class ReservationModal(discord.ui.Modal):
     async def callback(self, interaction: discord.Interaction) -> None:
         errors = self.get_errors()
         if errors:
-            logging.error(f"Errors: {errors}")
+            logging.error("Errors: %s", ",".join(errors))
             # Créer un View avec un bouton pour réessayer
             # view.add_item(retry_button)
             params = {

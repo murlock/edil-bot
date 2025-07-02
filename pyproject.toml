@@ -41,7 +41,12 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
-    "mypy>=1.15.0",
+    "mypy>=1.16.1",
+    "pylint>=3.3.7",
     "pytest>=8.3.5",
     "pytest-aiohttp>=1.1.0",
 ]
+
+[tool.pylint]
+disable = "C0114,C0115,C0116"
+max-line-length = 224 # because ruff doesn't format all
