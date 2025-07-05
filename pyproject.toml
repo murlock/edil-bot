@@ -41,6 +41,7 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
+    "aresponses>=3.0.0",
     "mypy>=1.16.1",
     "pylint>=3.3.7",
     "pytest>=8.3.5",

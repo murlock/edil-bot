@@ -24,6 +24,15 @@ repos:
     rev: 'v1.15.0'
     hooks:
       - id: mypy
+  - repo: local
+    hooks:
+      - id: pylint
+        name: pylint
+        entry: uv run pylint bot/ tests/
+        pass_filenames: false
+        language: system
+        verbose: true
+        types: [python]
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.24.3
     hooks:
