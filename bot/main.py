@@ -65,6 +65,17 @@ def get_channel() -> discord.ForumChannel | None:
     return forum
 
 
+def helper_time() -> list[discord.SelectOption]:
+    res = []
+    for hour in range(8, 21):
+        for minutes in ["00", "15", "30", "45"]:
+            val = f"{hour}:{minutes}"
+            res.append(discord.SelectOption(
+                label=val,
+                value=val,))
+    return res
+
+
 class ReservationModal(discord.ui.Modal):
     def __init__(self, author: str, **kwargs: str | None) -> None:
         super().__init__(title="Reservation à l'EDIL")
@@ -78,18 +89,30 @@ class ReservationModal(discord.ui.Modal):
             value=kwargs.get("date"),
             style=discord.InputTextStyle.short,
         )
-        self.start = discord.ui.InputText(
-            label="Début",
-            placeholder="HH:MM",
-            value=kwargs.get("start"),
-            style=discord.InputTextStyle.short,
+        self.start = discord.ui.Select(
+            placeholder="Début",
+            options=helper_time(),
         )
-        self.end = discord.ui.InputText(
-            label="Fin",
-            placeholder="HH:MM",
-            value=kwargs.get("end"),
-            style=discord.InputTextStyle.short,
+        self.start.callback = lambda i: i.response.defer()  # type: ignore
+        self.end = discord.ui.Select(
+            placeholder="Fin",
+            options=helper_time(),
+            min_values=1,
+            max_values=1,
         )
+        self.end.callback = lambda i: i.response.defer()  # type: ignore
+        # self.start = discord.ui.InputText(
+        #    label="Début",
+        #    placeholder="HH:MM",
+        #    value=kwargs.get("start"),
+        #    style=discord.InputTextStyle.short,
+        # )
+        # self.end = discord.ui.InputText(
+        #    label="Fin",
+        #    placeholder="HH:MM",
+        #    value=kwargs.get("end"),
+        #    style=discord.InputTextStyle.short,
+        # )
         self.comment = discord.ui.InputText(
             label="Commentaire",
             value=kwargs.get("comment"),
