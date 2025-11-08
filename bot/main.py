@@ -70,9 +70,12 @@ def helper_time() -> list[discord.SelectOption]:
     for hour in range(8, 21):
         for minutes in ["00", "15", "30", "45"]:
             val = f"{hour}:{minutes}"
-            res.append(discord.SelectOption(
-                label=val,
-                value=val,))
+            res.append(
+                discord.SelectOption(
+                    label=val,
+                    value=val,
+                )
+            )
     return res
 
 

@@ -1,0 +1,33 @@
+Voici la solution corrigée qui sépare les Select (dans une View) et les InputText (dans un Modal) :View avec InputTexts configurables - PycordCode ∙ Version 10 import discord
+from discord.ext import commands
+
+class InputModal(discord.ui.Modal):
+    def __init__(self, title: str, fields: list, callback_func=None, pre_selected_data=None):
+        super().__init__(title=title, timeout=300)
+        self.callbacMaintenant le code est 100% compatible avec py-cord ! Voici les corrections apportées :
+Problème résolu
+Les discord.ui.Select ne peuvent pas être dans un Modal - seulement dans une View. J'ai donc séparé :
+
+View → Contient les Select et les Button
+Modal → Contient uniquement les InputText
+
+Nouveau workflow
+
+Étape 1 : L'utilisateur fait ses sélections dans les menus déroulants (View)
+Étape 2 : L'utilisateur clique sur un bouton pour ouvrir le Modal
+Étape 3 : Le Modal reçoit les données pré-sélectionnées ET les nouvelles saisies
+
+Fonctionnalités
+
+Sélections persistantes : Les choix des Select sont conservés dans self.selected_values
+Feedback visuel : Confirmation éphémère à chaque sélection
+Données combinées : Le callback final reçoit les données des Select ET des InputText
+Gestion des erreurs : Vérification de l'existence des clés avec .get()
+
+Exemples inclus
+
+/profil_complet : Select pour pays + intérêts, puis Modal pour les infos personnelles
+/feedback_avance : Select pour catégories, puis Modal pour l'avis
+/contact_simple : Juste un Modal (sans Select)
+
+Cette approche respecte les limitations de Discord tout en offrant une expérience utilisateur fluide !
