@@ -1,7 +1,6 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Optional
 
 import aiosqlite
@@ -18,7 +17,7 @@ class Reservation:
     author_id: int
     author_name: str
     title: str
-    created_at: datetime
+    created_at: datetime | None = None
 
     @classmethod
     def from_row(cls, row: aiosqlite.Row) -> "Reservation":
@@ -64,29 +63,37 @@ class ReservationRepository:
 
         self._initialized = True
 
-    async def create(
-        self,
-        thread_id: int,
-        event_id: int,
-        author_id: int,
-        author_name: str,
-        title: str,
-    ) -> None:
+    async def create(self, reservation: Reservation) -> None:
         """Create a new reservation."""
         if not self._initialized:
             await self.initialize()
 
-        created_at = datetime.now().isoformat()
+        created_at = (
+            reservation.created_at.isoformat()
+            if reservation.created_at
+            else datetime.now().isoformat()
+        )
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
                 """
                 INSERT INTO reservations (thread_id, event_id, author_id, author_name, title, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (thread_id, event_id, author_id, author_name, title, created_at),
+                (
+                    reservation.thread_id,
+                    reservation.event_id,
+                    reservation.author_id,
+                    reservation.author_name,
+                    reservation.title,
+                    created_at,
+                ),
             )
             await db.commit()
-            logger.info("Reservation created: thread_id=%d, event_id=%d", thread_id, event_id)
+            logger.info(
+                "Reservation created: thread_id=%d, event_id=%d",
+                reservation.thread_id,
+                reservation.event_id,
+            )
 
     async def get_by_thread_id(self, thread_id: int) -> Optional[Reservation]:
         """Get a reservation by thread ID."""

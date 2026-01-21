@@ -5,9 +5,11 @@ import os
 import discord
 from dotenv import load_dotenv
 
+import aiohttp
+
 from .forms import MyView
-from .repository import ReservationRepository
-from .wordpress import Wordpress
+from .repository import Reservation, ReservationRepository
+from .wordpress import BotException, EventData, Wordpress
 
 logging.basicConfig(level=logging.INFO)
 load_dotenv(verbose=True)
@@ -124,8 +126,8 @@ class ReservationModal(discord.ui.Modal):
                         errors.append("Start time must be before end time.")
                 except ValueError:
                     errors.append("Start and end times must be in the format HH:MM.")
-        except Exception:
-            logging.exception("An error occurred while processing the reservation.")
+        except (ValueError, TypeError) as e:
+            logging.exception("An error occurred while processing the reservation: %s", e)
             errors.append("An error occurred, please contact an admin")
         return errors
 
@@ -186,21 +188,23 @@ class ReservationModal(discord.ui.Modal):
         )
 
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
-        event = await wordpress.create_calendar_event(
+        event_data = EventData(
             title=self.name.value or "Reservation",
             start_date=f"{self.date.value}T{self.start.value}",
             end_date=f"{self.date.value}T{self.end.value}",
             description=description,
             location=152,
         )
+        event = await wordpress.create_calendar_event(event_data)
         # Store the reservation in the database
-        await repository.create(
+        reservation = Reservation(
             thread_id=thread.id,
             event_id=event.id,
             author_id=interaction.user.id,
             author_name=self.author,
             title=self.name.value or "Reservation",
         )
+        await repository.create(reservation)
 
 
 @bot.slash_command(
@@ -280,7 +284,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     try:
         await wordpress.delete_calendar_event(reservation.event_id)
         logging.info("WordPress event %d deleted successfully", reservation.event_id)
-    except Exception as e:
+    except (aiohttp.ClientError, BotException) as e:
         logging.error("Failed to delete WordPress event %d: %s", reservation.event_id, e)
         # Note: We can't send a followup message after thread deletion, so we log the error
 

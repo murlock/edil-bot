@@ -18,6 +18,18 @@ class EventCalendar:
     url: str
 
 
+@dataclass
+class EventData:
+    """Data for creating a calendar event."""
+
+    title: str
+    start_date: str
+    end_date: str
+    description: str
+    location: int
+    status: str = "publish"
+
+
 class BotException(Exception):
     pass
 
@@ -56,23 +68,16 @@ class Wordpress:
             url=data["url"],
         )
 
-    async def create_calendar_event(
-        self,
-        title: str,  # required
-        start_date: str,
-        end_date: str,
-        description: str,  # optional but...
-        location: int,
-        status: str = "publish",
-    ) -> EventCalendar:
+    async def create_calendar_event(self, event_data: EventData) -> EventCalendar:
+        """Create a calendar event in WordPress."""
         url = f"{self.base_url}/tribe/events/v1/events"
         data = {
-            "title": title,
-            "start_date": start_date,
-            "end_date": end_date,
-            "description": description,
-            "venue": location,
-            "status": status,
+            "title": event_data.title,
+            "start_date": event_data.start_date,
+            "end_date": event_data.end_date,
+            "description": event_data.description,
+            "venue": event_data.location,
+            "status": event_data.status,
             "show_map": True,
             "show_map_link": True,
         }
@@ -80,8 +85,8 @@ class Wordpress:
         async with aiohttp.ClientSession(trace_configs=traces) as session:
             async with session.post(url, json=data, auth=self.auth) as response:
                 if response.status == 201:
-                    data = await response.json()
-                    return self._create_event_from_response(data)
+                    response_data = await response.json()
+                    return self._create_event_from_response(response_data)
                 raise BotException(f"Failed to create event: {response.status}")
 
     async def delete_calendar_event(self, event_id: int) -> None:
@@ -107,13 +112,14 @@ async def main():
 
     # IDEA: ajout du lien discord pour la discussion
     try:
-        event = await wp.create_calendar_event(
+        event_data = EventData(
             title="Test Event",
             start_date=start,
             end_date=end,
             description="This is a test event.",
             location=152,
         )
+        event = await wp.create_calendar_event(event_data)
         print("Event created:", event)
     except BotException as e:
         print("==> bot has met an error", e)
