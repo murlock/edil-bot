@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 import aiohttp
 
-from .forms import MyView
+from .forms import MyView, TimeSelectView
 from .repository import Reservation, ReservationRepository
 from .wordpress import BotException, EventData, Wordpress
 
@@ -82,18 +82,10 @@ class ReservationModal(discord.ui.Modal):
             value=kwargs.get("date"),
             style=discord.InputTextStyle.short,
         )
-        self.start = discord.ui.InputText(
-            label="Début",
-            placeholder="HH:MM",
-            value=kwargs.get("start"),
-            style=discord.InputTextStyle.short,
-        )
-        self.end = discord.ui.InputText(
-            label="Fin",
-            placeholder="HH:MM",
-            value=kwargs.get("end"),
-            style=discord.InputTextStyle.short,
-        )
+        # Start and end times are now handled by Select dropdowns in forms.py
+        # Keep these for backward compatibility but they won't be added to modal
+        self.start_value = kwargs.get("start", "")
+        self.end_value = kwargs.get("end", "")
         self.comment = discord.ui.InputText(
             label="Commentaire",
             value=kwargs.get("comment"),
@@ -101,8 +93,7 @@ class ReservationModal(discord.ui.Modal):
         )
         self.add_item(self.name)
         self.add_item(self.date)
-        self.add_item(self.start)
-        self.add_item(self.end)
+        # Start and end are handled by Select dropdowns, not in modal
         self.add_item(self.comment)
 
     def get_errors(self) -> list[str]:
@@ -116,12 +107,13 @@ class ReservationModal(discord.ui.Modal):
                     errors.append("Date must be in the future.")
             except ValueError:
                 errors.append("Date must be in the format YYYY-MM-DD.")
-            if not self.start.value or not self.end.value:
+            # Start and end times are validated separately in the View
+            if not self.start_value or not self.end_value:
                 errors.append("Start and end times must be provided.")
             else:
                 try:
-                    start_time = datetime.datetime.strptime(self.start.value or "", "%H:%M")
-                    end_time = datetime.datetime.strptime(self.end.value or "", "%H:%M")
+                    start_time = datetime.datetime.strptime(self.start_value or "", "%H:%M")
+                    end_time = datetime.datetime.strptime(self.end_value or "", "%H:%M")
                     if start_time >= end_time:
                         errors.append("Start time must be before end time.")
                 except ValueError:
@@ -141,8 +133,8 @@ class ReservationModal(discord.ui.Modal):
                 "author": self.author,
                 "name": self.name.value,
                 "date": self.date.value,
-                "start": self.start.value,
-                "end": self.end.value,
+                "start": self.start_value,
+                "end": self.end_value,
                 "comment": self.comment.value,
             }
 
@@ -190,8 +182,8 @@ class ReservationModal(discord.ui.Modal):
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
         event_data = EventData(
             title=self.name.value or "Reservation",
-            start_date=f"{self.date.value}T{self.start.value}",
-            end_date=f"{self.date.value}T{self.end.value}",
+            start_date=f"{self.date.value}T{self.start_value}",
+            end_date=f"{self.date.value}T{self.end_value}",
             description=description,
             location=152,
         )
@@ -222,8 +214,67 @@ class ReservationModal(discord.ui.Modal):
 async def reserve(
     ctx: discord.ApplicationContext,
 ) -> None:
-    modal: ReservationModal = ReservationModal(author=ctx.author.name)
-    await ctx.send_modal(modal)
+    """Start reservation process with time selection dropdowns."""
+    if ctx.author is None:
+        await ctx.response.send_message(
+            "Erreur: Impossible de récupérer l'utilisateur.",
+            ephemeral=True,
+        )
+        return
+
+    # Create a view with time selection dropdowns and continue button
+    class ReservationTimeView(TimeSelectView):
+        """Extended TimeSelectView with continue button."""
+
+        @discord.ui.button(
+            label="Continuer avec les autres informations",
+            style=discord.ButtonStyle.primary,
+            row=2,
+        )
+        async def continue_button(
+            self, _button: discord.ui.Button, interaction: discord.Interaction
+        ) -> None:
+            """Continue to modal with other fields."""
+            if not self.start_selected or not self.end_selected:
+                await interaction.response.send_message(
+                    "Veuillez sélectionner les heures de début et de fin.",
+                    ephemeral=True,
+                )
+                return
+
+            # Validate times
+            try:
+                start_time = datetime.datetime.strptime(self.start_selected, "%H:%M")
+                end_time = datetime.datetime.strptime(self.end_selected, "%H:%M")
+                if start_time >= end_time:
+                    await interaction.response.send_message(
+                        "L'heure de début doit être avant l'heure de fin.",
+                        ephemeral=True,
+                    )
+                    return
+            except ValueError:
+                await interaction.response.send_message(
+                    "Format d'heure invalide.",
+                    ephemeral=True,
+                )
+                return
+
+            # Show modal with pre-filled times
+            modal = ReservationModal(
+                author=self.author,
+                start=self.start_selected,
+                end=self.end_selected,
+            )
+            await interaction.response.send_modal(modal)
+
+    author_name = ctx.author.name if ctx.author else "Unknown"
+    time_view = ReservationTimeView(author=author_name)
+
+    await ctx.response.send_message(
+        "Sélectionnez les heures de début et de fin, puis cliquez sur 'Continuer':",
+        view=time_view,
+        ephemeral=True,
+    )
 
 
 @bot.slash_command(
@@ -232,40 +283,29 @@ async def reserve(
     guild_ids=GUILD_IDS,
 )
 async def cancel(ctx: discord.ApplicationContext) -> None:
+    """Cancel a reservation."""
+    # Early validation checks
     if ctx.channel is None:
-        await ctx.response.send_message(
-            "Pas de channel !",
-            ephemeral=True,
-        )
+        await ctx.response.send_message("Pas de channel !", ephemeral=True)
         return
+
     if ctx.channel.type != discord.ChannelType.public_thread:
-        await ctx.response.send_message(
-            "Pas le bon type de channel !",
-            ephemeral=True,
-        )
+        await ctx.response.send_message("Pas le bon type de channel !", ephemeral=True)
         logging.debug("Channel is not a public thread.")
         return
+
     logging.debug("Channel ID: %s, Type: %s", ctx.channel.id, ctx.channel.type)
     thread = ctx.bot.get_channel(ctx.channel.id)
-    if thread is None:
-        await ctx.response.send_message(
-            "Element non trouvé !",
-            ephemeral=True,
-        )
+
+    if thread is None or not isinstance(thread, discord.Thread):
+        error_msg = "Element non trouvé !" if thread is None else "Ce n'est pas un thread !"
+        await ctx.response.send_message(error_msg, ephemeral=True)
         return
-    if not isinstance(thread, discord.Thread):
-        await ctx.response.send_message(
-            "Ce n'est pas un thread !",
-            ephemeral=True,
-        )
-        return
+
     # Check if reservation exists in database
     reservation = await repository.get_by_thread_id(thread.id)
     if reservation is None:
-        await ctx.response.send_message(
-            "Pas d'évènement WordPress associé !",
-            ephemeral=True,
-        )
+        await ctx.response.send_message("Pas d'évènement WordPress associé !", ephemeral=True)
         return
 
     # Check if user is the author of the reservation or has admin permissions
@@ -276,18 +316,39 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
         )
         return
 
-    if reservation.author_id != ctx.author.id:
-        # Check if user has admin/manage channels permission
-        # Only Member objects have guild_permissions, not User objects
-        if isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_channels:
-            # Admin can delete any reservation
-            pass
-        else:
-            await ctx.response.send_message(
-                "Vous n'êtes pas l'auteur de cette réservation !",
-                ephemeral=True,
-            )
-            return
+    # Validate permissions
+    is_author = reservation.author_id == ctx.author.id
+    is_admin = (
+        isinstance(ctx.author, discord.Member)
+        and ctx.author.guild_permissions.manage_channels
+    )
+
+    if not (is_author or is_admin):
+        await ctx.response.send_message(
+            "Vous n'êtes pas l'auteur de cette réservation !",
+            ephemeral=True,
+        )
+        return
+
+    # All validations passed, proceed with cancellation
+    await ctx.response.send_message(
+        "Réservation annulée. Le thread et l'évènement WordPress seront supprimés.",
+        ephemeral=True,
+    )
+
+    # Delete the WordPress event
+    try:
+        await wordpress.delete_calendar_event(reservation.event_id)
+        logging.info("WordPress event %d deleted successfully", reservation.event_id)
+    except (aiohttp.ClientError, BotException) as e:
+        logging.error("Failed to delete WordPress event %d: %s", reservation.event_id, e)
+
+    # Remove from database before deleting thread
+    await repository.delete_by_thread_id(thread.id)
+
+    # Delete the thread
+    await thread.delete()
+    logging.info("Thread %d deleted successfully", thread.id)
 
     # Send confirmation before deleting
     await ctx.response.send_message(
