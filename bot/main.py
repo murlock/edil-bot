@@ -197,6 +197,13 @@ class ReservationModal(discord.ui.Modal):
         )
         event = await wordpress.create_calendar_event(event_data)
         # Store the reservation in the database
+        if interaction.user is None:
+            logging.error("Interaction user is None")
+            await interaction.followup.send(
+                "Erreur: Impossible de récupérer l'utilisateur.",
+                ephemeral=True,
+            )
+            return
         reservation = Reservation(
             thread_id=thread.id,
             event_id=event.id,
@@ -262,9 +269,17 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
         return
 
     # Check if user is the author of the reservation or has admin permissions
+    if ctx.author is None:
+        await ctx.response.send_message(
+            "Erreur: Impossible de récupérer l'utilisateur.",
+            ephemeral=True,
+        )
+        return
+
     if reservation.author_id != ctx.author.id:
         # Check if user has admin/manage channels permission
-        if ctx.author.guild_permissions.manage_channels:
+        # Only Member objects have guild_permissions, not User objects
+        if isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_channels:
             # Admin can delete any reservation
             pass
         else:
