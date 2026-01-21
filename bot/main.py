@@ -6,6 +6,7 @@ import discord
 from dotenv import load_dotenv
 
 from .forms import MyView
+from .repository import ReservationRepository
 from .wordpress import Wordpress
 
 logging.basicConfig(level=logging.INFO)
@@ -15,12 +16,11 @@ load_dotenv(verbose=True)
 TOKEN = os.getenv("DISCORD_TOKEN")
 EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
 GUILD_IDS = os.getenv("GUILD_IDS", "").split(",")
+DB_PATH = os.getenv("DB_PATH", "reservations.db")
 
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
 intents.messages = True  # Enable message-related events
-# intents.guilds = True    # Enable guild-related events
-# intents.message_content = True  # Required for processing message content, is it needed
 
 bot: discord.Bot = discord.Bot(intents=intents)
 wordpress: Wordpress = Wordpress(
@@ -28,24 +28,26 @@ wordpress: Wordpress = Wordpress(
     username=os.getenv("WP_USERNAME", ""),
     app_password=os.getenv("WP_APP_PASSWORD", ""),
 )
-
-EVENT_WORPDPRESS_ID = {}
+repository: ReservationRepository = ReservationRepository(db_path=DB_PATH)
 
 
 @bot.event
 async def on_ready() -> None:
     if bot.user is None:
         return
-    print(f"Logged in as {bot.user.name} - {bot.user.id}")
+    logging.info("Logged in as %s - %s", bot.user.name, bot.user.id)
+    # Initialize the database on bot startup
+    await repository.initialize()
+    logging.info("Database initialized")
 
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
     await ctx.response.send_message(
-        f"Hello {ctx.author.name}! in f{ctx.guild.name} f{ctx.channel.type}!",
+        f"Hello {ctx.author.name}! in {ctx.guild.name} {ctx.channel.type}!",
         ephemeral=True,
     )
-    print(ctx.channel.id, ctx.channel.type)
+    logging.debug("Channel ID: %s, Type: %s", ctx.channel.id, ctx.channel.type)
 
 
 def get_channel() -> discord.ForumChannel | None:
@@ -159,7 +161,11 @@ class ReservationModal(discord.ui.Modal):
             logging.error("Channel not found.")
             return
         if not forum.permissions_for(forum.guild.me).create_public_threads:
-            print("Bot lacks the 'Create Public Threads' permission in this forum channel.")
+            logging.error("Bot lacks the 'Create Public Threads' permission in this forum channel.")
+            await interaction.followup.send(
+                "Erreur: Le bot n'a pas les permissions nécessaires pour créer des threads.",
+                ephemeral=True,
+            )
             return
 
         thread = await forum.create_thread(
@@ -167,11 +173,11 @@ class ReservationModal(discord.ui.Modal):
             content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
             auto_archive_duration=60,
         )
-        print(thread, thread.id)
+        logging.info("Thread created: %s (ID: %d)", thread, thread.id)
 
         # Retrieve the link to the thread
         thread_link = thread.jump_url
-        print(f"Thread link: {thread_link}")
+        logging.debug("Thread link: %s", thread_link)
 
         # Optionally, send the link back to the user
         await interaction.followup.send(
@@ -187,7 +193,14 @@ class ReservationModal(discord.ui.Modal):
             description=description,
             location=152,
         )
-        EVENT_WORPDPRESS_ID[thread.id] = event.id
+        # Store the reservation in the database
+        await repository.create(
+            thread_id=thread.id,
+            event_id=event.id,
+            author_id=interaction.user.id,
+            author_name=self.author,
+            title=self.name.value or "Reservation",
+        )
 
 
 @bot.slash_command(
@@ -219,9 +232,9 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             "Pas le bon type de channel !",
             ephemeral=True,
         )
-        print("Channel is not a forum channel.")
+        logging.debug("Channel is not a public thread.")
         return
-    print(ctx.channel.id, ctx.channel.type)
+    logging.debug("Channel ID: %s, Type: %s", ctx.channel.id, ctx.channel.type)
     thread = ctx.bot.get_channel(ctx.channel.id)
     if thread is None:
         await ctx.response.send_message(
@@ -235,41 +248,56 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             ephemeral=True,
         )
         return
-    if ctx.bot.user is None:
-        await ctx.response.send_message(
-            "Bot user not found !",
-            ephemeral=True,
-        )
-        return
-    if thread.owner_id != ctx.bot.user.id:
-        await ctx.response.send_message(
-            "Vous n'êtes pas le propriétaire du thread !",
-            ephemeral=True,
-        )
-        return
-    if thread.id not in EVENT_WORPDPRESS_ID:
+    # Check if reservation exists in database
+    reservation = await repository.get_by_thread_id(thread.id)
+    if reservation is None:
         await ctx.response.send_message(
             "Pas d'évènement WordPress associé !",
             ephemeral=True,
         )
         return
-    await thread.delete()
-    # this is not possible as we have deleted the thread
-    # await ctx.response.send_message(
-    #    "Thread effacé !",
-    #    ephemeral=True,
-    # )
 
-    await wordpress.delete_calendar_event(EVENT_WORPDPRESS_ID[thread.id])
-    del EVENT_WORPDPRESS_ID[thread.id]
+    # Check if user is the author of the reservation or has admin permissions
+    if reservation.author_id != ctx.author.id:
+        # Check if user has admin/manage channels permission
+        if ctx.author.guild_permissions.manage_channels:
+            # Admin can delete any reservation
+            pass
+        else:
+            await ctx.response.send_message(
+                "Vous n'êtes pas l'auteur de cette réservation !",
+                ephemeral=True,
+            )
+            return
+
+    # Send confirmation before deleting
+    await ctx.response.send_message(
+        "Réservation annulée. Le thread et l'évènement WordPress seront supprimés.",
+        ephemeral=True,
+    )
+
+    # Delete the WordPress event
+    try:
+        await wordpress.delete_calendar_event(reservation.event_id)
+        logging.info("WordPress event %d deleted successfully", reservation.event_id)
+    except Exception as e:
+        logging.error("Failed to delete WordPress event %d: %s", reservation.event_id, e)
+        # Note: We can't send a followup message after thread deletion, so we log the error
+
+    # Remove from database before deleting thread
+    await repository.delete_by_thread_id(thread.id)
+
+    # Delete the thread
+    await thread.delete()
+    logging.info("Thread %d deleted successfully", thread.id)
 
 
 def main() -> None:
     if TOKEN is None:
-        print("No token provided. Please set the DISCORD_TOKEN environment variable.")
+        logging.error("No token provided. Please set the DISCORD_TOKEN environment variable.")
         return
 
-    print("Running bot...")
+    logging.info("Running bot...")
     bot.run(TOKEN)
 
 

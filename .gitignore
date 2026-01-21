@@ -3,3 +3,6 @@ gitleaks.json
 .env
 __pycache__
 .mypy_cache
+*.db
+*.sqlite
+*.sqlite3
