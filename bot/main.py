@@ -333,18 +333,21 @@ async def reserve(
         )
         async def continue_button(self, _button: discord.ui.Button, interaction: discord.Interaction) -> None:
             """Continue to modal with other fields."""
-            if not self.start_selected or not self.end_selected:
+            start_time = self.get_start_time()
+            end_time = self.get_end_time()
+
+            if not start_time or not end_time:
                 await interaction.response.send_message(
-                    "Please select the start and end times.",
+                    "Please select the start and end times (hour and minute for each).",
                     ephemeral=True,
                 )
                 return
 
             # Validate times
             try:
-                start_time = datetime.datetime.strptime(self.start_selected, "%H:%M")
-                end_time = datetime.datetime.strptime(self.end_selected, "%H:%M")
-                if start_time >= end_time:
+                start_datetime = datetime.datetime.strptime(start_time, "%H:%M")
+                end_datetime = datetime.datetime.strptime(end_time, "%H:%M")
+                if start_datetime >= end_datetime:
                     await interaction.response.send_message(
                         "Start time must be before end time.",
                         ephemeral=True,
@@ -360,8 +363,8 @@ async def reserve(
             # Show modal with pre-filled times
             modal = ReservationModal(
                 author=self.author,
-                start=self.start_selected,
-                end=self.end_selected,
+                start=start_time,
+                end=end_time,
             )
             await interaction.response.send_modal(modal)
 
@@ -369,7 +372,7 @@ async def reserve(
     time_view = ReservationTimeView(author=author_name)
 
     await ctx.response.send_message(
-        "Select the start and end times, then click 'Continue':",
+        "Select the start time (hour and minute) and end time (hour and minute), then click 'Continue':",
         view=time_view,
         ephemeral=True,
     )

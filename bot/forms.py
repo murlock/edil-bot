@@ -1,53 +1,130 @@
 import discord
 
 
-def generate_time_options() -> list[discord.SelectOption]:
-    """Generate time options in 30-minute intervals (00:00 to 23:30)."""
+def generate_hour_options() -> list[discord.SelectOption]:
+    """Generate hour options from 10 to 23 (skipping 00-09 as place is closed)."""
     options = []
-    for hour in range(24):
-        for minute in [0, 30]:
-            time_str = f"{hour:02d}:{minute:02d}"
-            options.append(
-                discord.SelectOption(
-                    label=time_str,
-                    value=time_str,
-                    description=f"{time_str}",
-                )
+    for hour in range(10, 24):
+        options.append(
+            discord.SelectOption(
+                label=f"{hour:02d}",
+                value=str(hour),
+                description=f"Hour {hour:02d}",
             )
+        )
     return options
 
 
+def generate_minute_options() -> list[discord.SelectOption]:
+    """Generate minute options: 00 and 30 (30-minute intervals)."""
+    return [
+        discord.SelectOption(
+            label="00",
+            value="0",
+            description="On the hour",
+        ),
+        discord.SelectOption(
+            label="30",
+            value="30",
+            description="Half past",
+        ),
+    ]
+
+
 class TimeSelectView(discord.ui.View):
-    """View with time selection dropdowns for start and end times."""
+    """View with separate hour and minute selection dropdowns for start and end times."""
 
     def __init__(self, author: str, **kwargs: str | None) -> None:
         super().__init__(timeout=300)  # 5 minutes timeout
         self.author = author
-        self.start_selected: str | None = kwargs.get("start")
-        self.end_selected: str | None = kwargs.get("end")
+        # Parse existing start/end times if provided
+        start_time = kwargs.get("start", "")
+        end_time = kwargs.get("end", "")
+        self.start_hour: str | None = None
+        self.start_minute: str | None = None
+        self.end_hour: str | None = None
+        self.end_minute: str | None = None
+
+        if start_time:
+            try:
+                parts = start_time.split(":")
+                if len(parts) == 2:
+                    self.start_hour = parts[0]
+                    self.start_minute = parts[1]
+            except (ValueError, IndexError):
+                pass
+
+        if end_time:
+            try:
+                parts = end_time.split(":")
+                if len(parts) == 2:
+                    self.end_hour = parts[0]
+                    self.end_minute = parts[1]
+            except (ValueError, IndexError):
+                pass
+
+    def get_start_time(self) -> str | None:
+        """Get combined start time as HH:MM format."""
+        if self.start_hour and self.start_minute:
+            return f"{int(self.start_hour):02d}:{int(self.start_minute):02d}"
+        return None
+
+    def get_end_time(self) -> str | None:
+        """Get combined end time as HH:MM format."""
+        if self.end_hour and self.end_minute:
+            return f"{int(self.end_hour):02d}:{int(self.end_minute):02d}"
+        return None
 
     @discord.ui.select(  # type: ignore[type-var]
-        placeholder="Select start time",
-        options=generate_time_options(),
+        placeholder="Select start hour",
+        options=generate_hour_options(),
         min_values=1,
         max_values=1,
+        row=0,
     )
-    async def start_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
-        """Handle start time selection."""
+    async def start_hour_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
+        """Handle start hour selection."""
         if select.values:
-            self.start_selected = str(select.values[0])
+            self.start_hour = str(select.values[0])
         await interaction.response.defer()
 
     @discord.ui.select(  # type: ignore[type-var]
-        placeholder="Select end time",
-        options=generate_time_options(),
+        placeholder="Select start minute",
+        options=generate_minute_options(),
         min_values=1,
         max_values=1,
+        row=0,
     )
-    async def end_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
-        """Handle end time selection."""
+    async def start_minute_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
+        """Handle start minute selection."""
         if select.values:
-            self.end_selected = str(select.values[0])
+            self.start_minute = str(select.values[0])
+        await interaction.response.defer()
+
+    @discord.ui.select(  # type: ignore[type-var]
+        placeholder="Select end hour",
+        options=generate_hour_options(),
+        min_values=1,
+        max_values=1,
+        row=1,
+    )
+    async def end_hour_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
+        """Handle end hour selection."""
+        if select.values:
+            self.end_hour = str(select.values[0])
+        await interaction.response.defer()
+
+    @discord.ui.select(  # type: ignore[type-var]
+        placeholder="Select end minute",
+        options=generate_minute_options(),
+        min_values=1,
+        max_values=1,
+        row=1,
+    )
+    async def end_minute_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
+        """Handle end minute selection."""
+        if select.values:
+            self.end_minute = str(select.values[0])
         await interaction.response.defer()
 
 
