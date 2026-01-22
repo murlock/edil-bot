@@ -1,4 +1,3 @@
-import datetime
 import logging
 import os
 
@@ -7,7 +6,7 @@ from dotenv import load_dotenv
 
 import aiosqlite
 
-from .forms import MyView, TimeSelectView
+from .forms import DateSelectView, EndTimeSelectView, MyView, StartTimeSelectView
 from .repository import Reservation, ReservationRepository
 from .wordpress import (
     EventData,
@@ -78,28 +77,30 @@ def get_channel() -> discord.ForumChannel | None:
 
 
 class ReservationModal(discord.ui.Modal):
-    def __init__(self, author: str, **kwargs: str | None) -> None:
-        super().__init__(title="EDIL Reservation")
+    def __init__(self, author: str, date: str, start_time: str, end_time: str, **kwargs: str | None) -> None:
+        # Include date/time in title (truncated if too long)
+        title = f"Reservation: {date} {start_time}-{end_time}"
+        if len(title) > 45:  # Discord modal title limit
+            title = f"Reservation: {date}"
+        super().__init__(title=title)
         self.author = author
-        self.name = discord.ui.InputText(label="Event Title", placeholder="Title", value=kwargs.get("name"))
-        self.date = discord.ui.InputText(
-            label="Date",
-            placeholder="YYYY-MM-DD",
-            value=kwargs.get("date"),
-            style=discord.InputTextStyle.short,
+        self.date = date
+        self.start_value = start_time
+        self.end_value = end_time
+
+        self.name = discord.ui.InputText(
+            label="Event Title",
+            placeholder="Enter event title",
+            value=kwargs.get("name"),
         )
-        # Start and end times are now handled by Select dropdowns in forms.py
-        # Keep these for backward compatibility but they won't be added to modal
-        self.start_value = kwargs.get("start", "")
-        self.end_value = kwargs.get("end", "")
         self.comment = discord.ui.InputText(
-            label="Comment",
+            label="Comment / Summary",
+            placeholder="Optional: Add any additional details",
             value=kwargs.get("comment"),
             style=discord.InputTextStyle.multiline,
+            required=False,
         )
         self.add_item(self.name)
-        self.add_item(self.date)
-        # Start and end are handled by Select dropdowns, not in modal
         self.add_item(self.comment)
 
     def clear_items(self) -> None:
@@ -107,31 +108,16 @@ class ReservationModal(discord.ui.Modal):
         super().clear_items()
         # Re-add items after clearing
         self.add_item(self.name)
-        self.add_item(self.date)
         self.add_item(self.comment)
 
     def get_errors(self) -> list[str]:
         errors: list[str] = []
         try:
             if not self.name.value or len(self.name.value) < 3:
-                errors.append("Name must be at least 3 characters long.")
-            try:
-                date = datetime.datetime.strptime(self.date.value or "", "%Y-%m-%d")
-                if date < datetime.datetime.now():
-                    errors.append("Date must be in the future.")
-            except ValueError:
-                errors.append("Date must be in the format YYYY-MM-DD.")
-            # Start and end times are validated separately in the View
-            if not self.start_value or not self.end_value:
-                errors.append("Start and end times must be provided.")
-            else:
-                try:
-                    start_time = datetime.datetime.strptime(self.start_value or "", "%H:%M")
-                    end_time = datetime.datetime.strptime(self.end_value or "", "%H:%M")
-                    if start_time >= end_time:
-                        errors.append("Start time must be before end time.")
-                except ValueError:
-                    errors.append("Start and end times must be in the format HH:MM.")
+                errors.append("Event title must be at least 3 characters long.")
+            # Date and times are already validated in previous steps
+            if not self.date or not self.start_value or not self.end_value:
+                errors.append("Date and times must be provided.")
         except (ValueError, TypeError) as e:
             logging.exception("An error occurred while processing the reservation: %s", e)
             errors.append("An error occurred, please contact an admin")
@@ -146,7 +132,7 @@ class ReservationModal(discord.ui.Modal):
             params = {
                 "author": self.author,
                 "name": self.name.value,
-                "date": self.date.value,
+                "date": self.date,
                 "start": self.start_value,
                 "end": self.end_value,
                 "comment": self.comment.value,
@@ -160,7 +146,7 @@ class ReservationModal(discord.ui.Modal):
             return
 
         await interaction.response.send_message(
-            f"Reservation confirmed for {self.name.value} on {self.date.value}!",
+            f"Reservation confirmed for {self.name.value} on {self.date}!",
             ephemeral=True,
         )
 
@@ -199,7 +185,7 @@ class ReservationModal(discord.ui.Modal):
         try:
             thread = await forum.create_thread(
                 name=f"Reservation Thread for {self.name.value} by {self.author}",
-                content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
+                content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date}",
                 auto_archive_duration=60,
             )
             logging.info("Thread created: %s (ID: %d)", thread, thread.id)
@@ -220,8 +206,8 @@ class ReservationModal(discord.ui.Modal):
             description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Come discuss here</a>'
             event_data = EventData(
                 title=self.name.value or "Reservation",
-                start_date=f"{self.date.value}T{self.start_value}",
-                end_date=f"{self.date.value}T{self.end_value}",
+                start_date=f"{self.date}T{self.start_value}",
+                end_date=f"{self.date}T{self.end_value}",
                 description=description,
                 location=152,
             )
@@ -300,7 +286,7 @@ class ReservationModal(discord.ui.Modal):
 
         # Success - send confirmation
         await interaction.followup.send(
-            f"✅ Reservation confirmed for **{self.name.value}** on **{self.date.value}**!\n\n"
+            f"✅ Reservation confirmed for **{self.name.value}** on **{self.date}**!\n\n"
             f"Thread created: [Click here to view it]({thread_link})",
             ephemeral=True,
         )
@@ -314,7 +300,7 @@ class ReservationModal(discord.ui.Modal):
 async def reserve(
     ctx: discord.ApplicationContext,
 ) -> None:
-    """Start reservation process with time selection dropdowns."""
+    """Start reservation process with multi-step workflow."""
     if ctx.author is None:
         await ctx.response.send_message(
             "Error: Unable to retrieve user.",
@@ -322,58 +308,61 @@ async def reserve(
         )
         return
 
-    # Create a view with time selection dropdowns and continue button
-    class ReservationTimeView(TimeSelectView):
-        """Extended TimeSelectView with continue button."""
-
-        @discord.ui.button(
-            label="Continuer avec les autres informations",
-            style=discord.ButtonStyle.primary,
-            row=4,
-        )
-        async def continue_button(self, _button: discord.ui.Button, interaction: discord.Interaction) -> None:
-            """Continue to modal with other fields."""
-            start_time = self.get_start_time()
-            end_time = self.get_end_time()
-
-            if not start_time or not end_time:
-                await interaction.response.send_message(
-                    "Please select the start and end times (hour and minute for each).",
-                    ephemeral=True,
-                )
-                return
-
-            # Validate times
-            try:
-                start_datetime = datetime.datetime.strptime(start_time, "%H:%M")
-                end_datetime = datetime.datetime.strptime(end_time, "%H:%M")
-                if start_datetime >= end_datetime:
-                    await interaction.response.send_message(
-                        "Start time must be before end time.",
-                        ephemeral=True,
-                    )
-                    return
-            except ValueError:
-                await interaction.response.send_message(
-                    "Invalid time format.",
-                    ephemeral=True,
-                )
-                return
-
-            # Show modal with pre-filled times
-            modal = ReservationModal(
-                author=self.author,
-                start=start_time,
-                end=end_time,
-            )
-            await interaction.response.send_modal(modal)
-
     author_name = ctx.author.name if ctx.author else "Unknown"
-    time_view = ReservationTimeView(author=author_name)
 
+    # Step 1: Date selection callback
+    async def on_date_selected(interaction: discord.Interaction, date: str) -> None:
+        """Handle date selection and proceed to start time selection."""
+        # Step 2: Start time selection callback
+        async def on_start_time_selected(interaction2: discord.Interaction, start_time: str) -> None:
+            """Handle start time selection and proceed to end time selection."""
+            # Step 3: End time selection callback
+            async def on_end_time_selected(interaction3: discord.Interaction, end_time: str) -> None:
+                """Handle end time selection and proceed to final modal."""
+                modal = ReservationModal(
+                    author=author_name,
+                    date=date,
+                    start_time=start_time,
+                    end_time=end_time,
+                )
+                # Modals can only be sent via response, not followup
+                await interaction3.response.send_modal(modal)
+
+            # Show end time selection view
+            end_time_view = EndTimeSelectView(
+                author=author_name,
+                date=date,
+                start_time=start_time,
+                on_time_selected=on_end_time_selected,
+            )
+            await interaction2.response.send_message(
+                f"📅 Date: **{date}**\n🕐 Start Time: **{start_time}**\n\n"
+                "Select the **end time** (hour and minute), then click 'Continue':",
+                view=end_time_view,
+                ephemeral=True,
+            )
+
+        # Show start time selection view
+        start_time_view = StartTimeSelectView(
+            author=author_name,
+            date=date,
+            on_time_selected=on_start_time_selected,
+        )
+        await interaction.response.send_message(
+            f"📅 Date: **{date}**\n\n"
+            "Select the **start time** (hour and minute), then click 'Continue':",
+            view=start_time_view,
+            ephemeral=True,
+        )
+
+    # Step 1: Show date selection view
+    date_view = DateSelectView(
+        author=author_name,
+        on_date_selected=on_date_selected,
+    )
     await ctx.response.send_message(
-        "Select the start time (hour and minute) and end time (hour and minute), then click 'Continue':",
-        view=time_view,
+        "Select the **date** (year, month, and day), then click 'Continue':",
+        view=date_view,
         ephemeral=True,
     )
 
