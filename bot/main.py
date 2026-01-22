@@ -313,9 +313,11 @@ async def reserve(
     # Step 1: Date selection callback
     async def on_date_selected(interaction: discord.Interaction, date: str) -> None:
         """Handle date selection and proceed to start time selection."""
+
         # Step 2: Start time selection callback
         async def on_start_time_selected(interaction2: discord.Interaction, start_time: str) -> None:
             """Handle start time selection and proceed to end time selection."""
+
             # Step 3: End time selection callback
             async def on_end_time_selected(interaction3: discord.Interaction, end_time: str) -> None:
                 """Handle end time selection and proceed to final modal."""
@@ -349,8 +351,7 @@ async def reserve(
             on_time_selected=on_start_time_selected,
         )
         await interaction.response.send_message(
-            f"📅 Date: **{date}**\n\n"
-            "Select the **start time** (hour and minute), then click 'Continue':",
+            f"📅 Date: **{date}**\n\nSelect the **start time** (hour and minute), then click 'Continue':",
             view=start_time_view,
             ephemeral=True,
         )

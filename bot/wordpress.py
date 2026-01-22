@@ -104,9 +104,14 @@ class Wordpress:
         url: str,
         max_retries: int = 3,
         retry_delay: float = 1.0,
+        read_body: bool = True,
         **kwargs: Any,
-    ) -> aiohttp.ClientResponse:
-        """Make an HTTP request with retry logic and exponential backoff."""
+    ) -> tuple[int, dict[str, Any], str, dict[str, str]]:
+        """Make an HTTP request with retry logic and exponential backoff.
+
+        Returns:
+            tuple: (status_code, response_data (dict or None), response_text, headers)
+        """
         last_exception: Exception | None = None
 
         for attempt in range(max_retries):
@@ -124,9 +129,39 @@ class Wordpress:
                             attempt + 1,
                             max_retries,
                         )
+
+                        # Read headers first (available even if body connection closes)
+                        headers = dict(response.headers)
+
+                        # Read response body while still in context
+                        response_data: dict[str, Any] | None = None
+                        response_text = ""
+
+                        if read_body:
+                            try:
+                                # Read as text first
+                                response_text = await response.text()
+                                if response_text:
+                                    # Try to parse as JSON from the text we read
+                                    import json  # noqa: PLC0415
+
+                                    try:
+                                        response_data = json.loads(response_text)
+                                    except json.JSONDecodeError:
+                                        # Not valid JSON, that's okay - we have the text
+                                        response_data = None
+                            except Exception as read_error:
+                                logger.warning(
+                                    "Could not read response body: %s (type: %s)",
+                                    read_error,
+                                    type(read_error).__name__,
+                                )
+                                response_text = ""
+
                         # Don't retry on client errors (4xx) except 429 (rate limit)
                         if response.status < 500 or response.status == 429:
-                            return response
+                            return (response.status, response_data or {}, response_text, headers)
+
                         # Retry on server errors (5xx) and rate limits (429)
                         last_exception = WordPressAPIError(
                             f"WordPress API returned {response.status}",
@@ -208,130 +243,75 @@ class Wordpress:
         }
 
         try:
-            response = await self._make_request_with_retry("POST", url, json=data, auth=self.auth)
+            status_code, response_data, response_text, headers = await self._make_request_with_retry(
+                "POST", url, json=data, auth=self.auth, read_body=True
+            )
 
-            # Log response status immediately
-            logger.info("WordPress API response status: %d for POST %s", response.status, url)
+            # Log response status
+            logger.info("WordPress API response status: %d for POST %s", status_code, url)
 
-            if response.status == 201:
-                # Read headers first (they're available even if body connection closes)
-                location = response.headers.get("Location", "")
+            if status_code == 201:
+                # Get Location header
+                location = headers.get("Location", "")
                 logger.debug("Response Location header: %s", location or "(not present)")
-                
-                # Try to read response body
-                try:
-                    response_data = await response.json()
-                    event_id = response_data.get("id")
-                    if event_id:
+
+                # Try to get event ID from response data
+                if response_data:
+                    event_id_raw = response_data.get("id")
+                    if event_id_raw and isinstance(event_id_raw, int):
+                        event_id = int(event_id_raw)
+                        event_url = response_data.get("url", location) or location
                         logger.info("Successfully created WordPress event: %s", event_id)
-                        return self._create_event_from_response(response_data)
-                    else:
-                        logger.warning("Response data missing 'id' field: %s", list(response_data.keys()) if response_data else "None")
-                        # Fall back to Location header if available
-                        if location:
-                            try:
-                                event_id = int(location.rstrip("/").split("/")[-1])
-                                logger.info("Using event ID %d from Location header", event_id)
-                                return EventCalendar(id=event_id, url=location)
-                            except (ValueError, IndexError):
-                                pass
-                        raise WordPressAPIError(
-                            "Event created but response missing event ID",
-                            status_code=201,
-                            user_message="Event was created but we couldn't retrieve its ID. Please check WordPress.",
-                        )
-                except (aiohttp.ClientConnectionError, ConnectionError) as conn_error:
-                    # Connection closed while reading body, but we got 201 - event was created
-                    logger.warning(
-                        "Connection closed after 201 response. Event was created successfully. Error: %s",
-                        conn_error,
-                    )
-                    # Use Location header as fallback
-                    if location:
-                        try:
-                            event_id = int(location.rstrip("/").split("/")[-1])
-                            logger.info(
-                                "Extracted event ID %d from Location header (connection closed during body read)",
-                                event_id,
-                            )
-                            return EventCalendar(id=event_id, url=location)
-                        except (ValueError, IndexError) as parse_error:
-                            logger.warning(
-                                "Could not extract event ID from Location '%s': %s",
-                                location,
-                                parse_error,
-                            )
-                    
-                    # Event was created (201) but we can't get the ID
-                    # This is still a success case - the event exists in WordPress
-                    logger.info(
-                        "Event created successfully (201) but cannot retrieve ID. Location: %s",
-                        location or "(not available)",
-                    )
-                    raise WordPressAPIError(
-                        f"Event created but connection closed: {str(conn_error)}",
-                        status_code=201,
-                        user_message="Event was created successfully in WordPress, but we couldn't retrieve its details. The event should be visible in WordPress.",
-                    ) from conn_error
-                except Exception as json_error:
-                    logger.error(
-                        "Failed to parse JSON response. Status: %d, Error: %s, Error type: %s",
-                        response.status,
-                        json_error,
-                        type(json_error).__name__,
-                    )
-                    # Try Location header as fallback
-                    if location:
-                        try:
-                            event_id = int(location.rstrip("/").split("/")[-1])
-                            logger.info(
-                                "Extracted event ID %d from Location header after JSON parse error",
-                                event_id,
-                            )
-                            return EventCalendar(id=event_id, url=location)
-                        except (ValueError, IndexError):
-                            pass
-                    
-                    raise WordPressAPIError(
-                        f"Invalid response format. Status: {response.status}",
-                        status_code=response.status,
-                        user_message="WordPress returned an invalid response. Please contact an administrator.",
-                    ) from json_error
+                        return EventCalendar(id=event_id, url=event_url)
+
+                # Fall back to Location header if response data doesn't have ID
+                if location:
+                    try:
+                        event_id = int(location.rstrip("/").split("/")[-1])
+                        logger.info("Using event ID %d from Location header", event_id)
+                        return EventCalendar(id=event_id, url=location)
+                    except (ValueError, IndexError):
+                        logger.warning("Could not extract event ID from Location: %s", location)
+
+                # If we have response text but couldn't parse it, log it
+                if response_text:
+                    logger.warning("Response text (could not parse as JSON): %s", response_text[:200])
+
+                # Event was created but we can't get the ID
+                logger.warning("Event created (201) but response missing event ID")
+                raise WordPressAPIError(
+                    "Event created but response missing event ID",
+                    status_code=201,
+                    user_message="Event was created but we couldn't retrieve its ID. Please check WordPress.",
+                )
 
             # Handle different error status codes
-            try:
-                error_body = await response.text()
-                logger.error(
-                    "Failed to create WordPress event. Status: %d, Response: %s",
-                    response.status,
-                    error_body[:200] if error_body else "(empty body)",
-                )
-            except Exception as read_error:
-                logger.error(
-                    "Failed to read error response body. Status: %d, Error: %s",
-                    response.status,
-                    read_error,
-                )
+            error_body = response_text[:200] if response_text else "(empty body)"
+            logger.error(
+                "Failed to create WordPress event. Status: %d, Response: %s",
+                status_code,
+                error_body,
+            )
 
-            if response.status == 401:
+            if status_code == 401:
                 raise WordPressAPIError(
                     "Authentication failed",
                     status_code=401,
                     user_message="WordPress authentication error. Please contact an administrator.",
                 )
-            if response.status == 403:
+            if status_code == 403:
                 raise WordPressAPIError(
                     "Permission denied",
                     status_code=403,
                     user_message="Insufficient permissions to create an event.",
                 )
-            if response.status == 404:
+            if status_code == 404:
                 raise WordPressAPIError(
                     "API endpoint not found",
                     status_code=404,
                     user_message="WordPress API is not available. Please contact an administrator.",
                 )
-            if response.status == 429:
+            if status_code == 429:
                 raise WordPressAPIError(
                     "Rate limit exceeded",
                     status_code=429,
@@ -339,8 +319,8 @@ class Wordpress:
                 )
 
             raise WordPressAPIError(
-                f"Failed to create event: HTTP {response.status}",
-                status_code=response.status,
+                f"Failed to create event: HTTP {status_code}",
+                status_code=status_code,
                 user_message="Erreur lors de la création de l'événement WordPress.",
             )
 
@@ -386,31 +366,33 @@ class Wordpress:
         url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
 
         try:
-            response = await self._make_request_with_retry("DELETE", url, auth=self.auth)
+            status_code, _response_data, response_text, _headers = await self._make_request_with_retry(
+                "DELETE", url, auth=self.auth, read_body=True
+            )
 
-            if response.status == 200:
+            if status_code == 200:
                 logger.info("Successfully deleted WordPress event: %d", event_id)
                 return
 
-            error_body = await response.text()
+            error_body = response_text[:200] if response_text else "(empty body)"
             logger.error(
                 "Failed to delete WordPress event %d. Status: %d, Response: %s",
                 event_id,
-                response.status,
-                error_body[:200],
+                status_code,
+                error_body,
             )
 
-            if response.status == 404:
+            if status_code == 404:
                 logger.warning("Event %d not found in WordPress (may have been already deleted)", event_id)
                 return  # Event doesn't exist, consider it deleted
 
-            if response.status == 401:
+            if status_code == 401:
                 raise WordPressAPIError(
                     "Authentication failed",
                     status_code=401,
                     user_message="WordPress authentication error.",
                 )
-            if response.status == 403:
+            if status_code == 403:
                 raise WordPressAPIError(
                     "Permission denied",
                     status_code=403,
@@ -418,8 +400,8 @@ class Wordpress:
                 )
 
             raise WordPressAPIError(
-                f"Failed to delete event: HTTP {response.status}",
-                status_code=response.status,
+                f"Failed to delete event: HTTP {status_code}",
+                status_code=status_code,
                 user_message="Error deleting WordPress event.",
             )
 
