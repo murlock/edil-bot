@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -31,9 +31,6 @@ async def test_create_event() -> None:
     mock_response.text = AsyncMock(return_value="")
     mock_response.__aenter__ = AsyncMock(return_value=mock_response)
     mock_response.__aexit__ = AsyncMock(return_value=None)
-
-    # Mock the request method (used by _make_request_with_retry)
-    mock_request = MagicMock(return_value=mock_response)
 
     event_data = EventData(
         title="Test Event",

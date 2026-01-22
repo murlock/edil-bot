@@ -26,29 +26,25 @@ class TimeSelectView(discord.ui.View):
         self.start_selected: str | None = kwargs.get("start")
         self.end_selected: str | None = kwargs.get("end")
 
-    @discord.ui.select(
+    @discord.ui.select(  # type: ignore[type-var]
         placeholder="Select start time",
         options=generate_time_options(),
         min_values=1,
         max_values=1,
     )
-    async def start_select_callback(
-        self, select: discord.ui.Select, interaction: discord.Interaction
-    ) -> None:
+    async def start_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
         """Handle start time selection."""
         if select.values:
             self.start_selected = str(select.values[0])
         await interaction.response.defer()
 
-    @discord.ui.select(
+    @discord.ui.select(  # type: ignore[type-var]
         placeholder="Select end time",
         options=generate_time_options(),
         min_values=1,
         max_values=1,
     )
-    async def end_select_callback(
-        self, select: discord.ui.Select, interaction: discord.Interaction
-    ) -> None:
+    async def end_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
         """Handle end time selection."""
         if select.values:
             self.end_selected = str(select.values[0])

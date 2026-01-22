@@ -69,9 +69,7 @@ class ReservationRepository:
             await self.initialize()
 
         created_at = (
-            reservation.created_at.isoformat()
-            if reservation.created_at
-            else datetime.now().isoformat()
+            reservation.created_at.isoformat() if reservation.created_at else datetime.now().isoformat()
         )
         try:
             async with aiosqlite.connect(self.db_path) as db:
@@ -117,9 +115,7 @@ class ReservationRepository:
 
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute(
-                "SELECT * FROM reservations WHERE thread_id = ?", (thread_id,)
-            ) as cursor:
+            async with db.execute("SELECT * FROM reservations WHERE thread_id = ?", (thread_id,)) as cursor:
                 row = await cursor.fetchone()
                 if row is None:
                     return None
@@ -132,9 +128,7 @@ class ReservationRepository:
 
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute(
-                "SELECT * FROM reservations WHERE event_id = ?", (event_id,)
-            ) as cursor:
+            async with db.execute("SELECT * FROM reservations WHERE event_id = ?", (event_id,)) as cursor:
                 row = await cursor.fetchone()
                 if row is None:
                     return None

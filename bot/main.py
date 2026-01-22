@@ -5,13 +5,11 @@ import os
 import discord
 from dotenv import load_dotenv
 
-import aiohttp
 import aiosqlite
 
 from .forms import MyView, TimeSelectView
 from .repository import Reservation, ReservationRepository
 from .wordpress import (
-    BotException,
     EventData,
     WordPressAPIError,
     WordPressConnectionError,
@@ -52,11 +50,14 @@ async def on_ready() -> None:
 
 @bot.slash_command(description="Say hello to the bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
+    guild_name = ctx.guild.name if ctx.guild else "Unknown"
+    channel_type = ctx.channel.type if ctx.channel else "Unknown"
+    channel_id = ctx.channel.id if ctx.channel else 0
     await ctx.response.send_message(
-        f"Hello {ctx.author.name}! in {ctx.guild.name} {ctx.channel.type}!",
+        f"Hello {ctx.author.name}! in {guild_name} {channel_type}!",
         ephemeral=True,
     )
-    logging.debug("Channel ID: %s, Type: %s", ctx.channel.id, ctx.channel.type)
+    logging.debug("Channel ID: %s, Type: %s", channel_id, channel_type)
 
 
 def get_channel() -> discord.ForumChannel | None:
@@ -80,9 +81,7 @@ class ReservationModal(discord.ui.Modal):
     def __init__(self, author: str, **kwargs: str | None) -> None:
         super().__init__(title="EDIL Reservation")
         self.author = author
-        self.name = discord.ui.InputText(
-            label="Event Title", placeholder="Title", value=kwargs.get("name")
-        )
+        self.name = discord.ui.InputText(label="Event Title", placeholder="Title", value=kwargs.get("name"))
         self.date = discord.ui.InputText(
             label="Date",
             placeholder="YYYY-MM-DD",
@@ -101,6 +100,14 @@ class ReservationModal(discord.ui.Modal):
         self.add_item(self.name)
         self.add_item(self.date)
         # Start and end are handled by Select dropdowns, not in modal
+        self.add_item(self.comment)
+
+    def clear_items(self) -> None:
+        """Clear all items from the modal and reset them."""
+        super().clear_items()
+        # Re-add items after clearing
+        self.add_item(self.name)
+        self.add_item(self.date)
         self.add_item(self.comment)
 
     def get_errors(self) -> list[str]:
@@ -130,7 +137,7 @@ class ReservationModal(discord.ui.Modal):
             errors.append("An error occurred, please contact an admin")
         return errors
 
-    async def callback(self, interaction: discord.Interaction) -> None:
+    async def callback(self, interaction: discord.Interaction) -> None:  # pylint: disable=too-many-return-statements,too-many-statements
         errors = self.get_errors()
         if errors:
             logging.error("Errors: %s", ",".join(errors))
@@ -210,11 +217,7 @@ class ReservationModal(discord.ui.Modal):
         # Create WordPress event
         event = None
         try:
-            description = (
-                (self.comment.value or "")
-                + "<br>"
-                + f'<a href="{thread_link}">Come discuss here</a>'
-            )
+            description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Come discuss here</a>'
             event_data = EventData(
                 title=self.name.value or "Reservation",
                 start_date=f"{self.date.value}T{self.start_value}",
@@ -230,7 +233,7 @@ class ReservationModal(discord.ui.Modal):
             try:
                 await thread.delete()
                 logging.info("Deleted thread %d due to WordPress connection error", thread.id)
-            except Exception as cleanup_error:
+            except discord.DiscordException as cleanup_error:
                 logging.error("Failed to cleanup thread after WordPress error: %s", cleanup_error)
 
             await interaction.followup.send(
@@ -246,7 +249,7 @@ class ReservationModal(discord.ui.Modal):
             try:
                 await thread.delete()
                 logging.info("Deleted thread %d due to WordPress API error", thread.id)
-            except Exception as cleanup_error:
+            except discord.DiscordException as cleanup_error:
                 logging.error("Failed to cleanup thread after WordPress error: %s", cleanup_error)
 
             await interaction.followup.send(
@@ -256,10 +259,8 @@ class ReservationModal(discord.ui.Modal):
                 ephemeral=True,
             )
             return
-        except (WordPressAPIError, WordPressConnectionError):
-            # Already handled above
-            raise
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Catch any unexpected errors to ensure cleanup and user notification
             logging.exception("Unexpected error creating WordPress event")
             # Cleanup: delete the thread since WordPress failed
             try:
@@ -330,9 +331,7 @@ async def reserve(
             style=discord.ButtonStyle.primary,
             row=2,
         )
-        async def continue_button(
-            self, _button: discord.ui.Button, interaction: discord.Interaction
-        ) -> None:
+        async def continue_button(self, _button: discord.ui.Button, interaction: discord.Interaction) -> None:
             """Continue to modal with other fields."""
             if not self.start_selected or not self.end_selected:
                 await interaction.response.send_message(
@@ -417,10 +416,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
 
     # Validate permissions
     is_author = reservation.author_id == ctx.author.id
-    is_admin = (
-        isinstance(ctx.author, discord.Member)
-        and ctx.author.guild_permissions.manage_channels
-    )
+    is_admin = isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_channels
 
     if not (is_author or is_admin):
         await ctx.response.send_message(
@@ -454,7 +450,8 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             e.status_code,
         )
         # Note: We can't send a followup message after thread deletion, so we log the error
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
+        # Catch any unexpected errors to ensure proper logging
         logging.exception("Unexpected error deleting WordPress event %d", reservation.event_id)
 
     # Remove from database before deleting thread

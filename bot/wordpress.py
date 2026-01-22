@@ -43,9 +43,7 @@ class BotException(Exception):
 class WordPressAPIError(BotException):
     """Exception raised when WordPress API calls fail."""
 
-    def __init__(
-        self, message: str, status_code: int | None = None, user_message: str | None = None
-    ) -> None:
+    def __init__(self, message: str, status_code: int | None = None, user_message: str | None = None) -> None:
         super().__init__(message, user_message)
         self.status_code = status_code
 
@@ -54,10 +52,7 @@ class WordPressConnectionError(BotException):
     """Exception raised when connection to WordPress fails."""
 
     def __init__(self, message: str, user_message: str | None = None) -> None:
-        default_user_message = (
-            "Unable to connect to WordPress. "
-            "Please try again in a few moments."
-        )
+        default_user_message = "Unable to connect to WordPress. Please try again in a few moments."
         super().__init__(message, user_message or default_user_message)
 
 
@@ -110,9 +105,7 @@ class Wordpress:
             try:
                 traces = self._get_trace_config()
                 timeout = aiohttp.ClientTimeout(total=30)  # 30 second timeout
-                async with aiohttp.ClientSession(
-                    trace_configs=traces, timeout=timeout
-                ) as session:
+                async with aiohttp.ClientSession(trace_configs=traces, timeout=timeout) as session:
                     async with session.request(method, url, **kwargs) as response:
                         # Don't retry on client errors (4xx) except 429 (rate limit)
                         if response.status < 500 or response.status == 429:
@@ -183,9 +176,7 @@ class Wordpress:
         }
 
         try:
-            response = await self._make_request_with_retry(
-                "POST", url, json=data, auth=self.auth
-            )
+            response = await self._make_request_with_retry("POST", url, json=data, auth=self.auth)
 
             if response.status == 201:
                 response_data = await response.json()
