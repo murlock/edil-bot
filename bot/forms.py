@@ -93,7 +93,7 @@ class TimeSelectView(discord.ui.View):
         options=generate_minute_options(),
         min_values=1,
         max_values=1,
-        row=0,
+        row=1,
     )
     async def start_minute_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
         """Handle start minute selection."""
@@ -106,7 +106,7 @@ class TimeSelectView(discord.ui.View):
         options=generate_hour_options(),
         min_values=1,
         max_values=1,
-        row=1,
+        row=2,
     )
     async def end_hour_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
         """Handle end hour selection."""
@@ -119,7 +119,7 @@ class TimeSelectView(discord.ui.View):
         options=generate_minute_options(),
         min_values=1,
         max_values=1,
-        row=1,
+        row=3,
     )
     async def end_minute_select_callback(self, select: discord.ui.Select, interaction: discord.Interaction) -> None:
         """Handle end minute selection."""

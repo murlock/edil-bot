@@ -329,7 +329,7 @@ async def reserve(
         @discord.ui.button(
             label="Continuer avec les autres informations",
             style=discord.ButtonStyle.primary,
-            row=2,
+            row=4,
         )
         async def continue_button(self, _button: discord.ui.Button, interaction: discord.Interaction) -> None:
             """Continue to modal with other fields."""
