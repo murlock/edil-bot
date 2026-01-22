@@ -361,7 +361,7 @@ async def reserve(
         on_date_selected=on_date_selected,
     )
     await ctx.response.send_message(
-        "Select the **date** (year, month, and day), then click 'Continue':",
+        "Select a **date** (from today to 24 days ahead), then click 'Continue':",
         view=date_view,
         ephemeral=True,
     )
