@@ -13,6 +13,14 @@ logging.basicConfig(level=logging.DEBUG)
 
 logger = logging.getLogger(__name__)
 
+# Enable aiohttp debug logging
+aiohttp_logger = logging.getLogger("aiohttp")
+aiohttp_logger.setLevel(logging.DEBUG)
+# Enable aiohttp client and connector debug logs
+logging.getLogger("aiohttp.client").setLevel(logging.DEBUG)
+logging.getLogger("aiohttp.connector").setLevel(logging.DEBUG)
+logging.getLogger("aiohttp.access").setLevel(logging.DEBUG)
+
 
 @dataclass
 class EventCalendar:
