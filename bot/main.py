@@ -6,10 +6,17 @@ import discord
 from dotenv import load_dotenv
 
 import aiohttp
+import aiosqlite
 
 from .forms import MyView, TimeSelectView
 from .repository import Reservation, ReservationRepository
-from .wordpress import BotException, EventData, Wordpress
+from .wordpress import (
+    BotException,
+    EventData,
+    WordPressAPIError,
+    WordPressConnectionError,
+    Wordpress,
+)
 
 logging.basicConfig(level=logging.INFO)
 load_dotenv(verbose=True)
@@ -43,7 +50,7 @@ async def on_ready() -> None:
     logging.info("Database initialized")
 
 
-@bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
+@bot.slash_command(description="Say hello to the bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
     await ctx.response.send_message(
         f"Hello {ctx.author.name}! in {ctx.guild.name} {ctx.channel.type}!",
@@ -71,10 +78,10 @@ def get_channel() -> discord.ForumChannel | None:
 
 class ReservationModal(discord.ui.Modal):
     def __init__(self, author: str, **kwargs: str | None) -> None:
-        super().__init__(title="Reservation à l'EDIL")
+        super().__init__(title="EDIL Reservation")
         self.author = author
         self.name = discord.ui.InputText(
-            label="Titre de l'évènement", placeholder="Titre", value=kwargs.get("name")
+            label="Event Title", placeholder="Title", value=kwargs.get("name")
         )
         self.date = discord.ui.InputText(
             label="Date",
@@ -87,7 +94,7 @@ class ReservationModal(discord.ui.Modal):
         self.start_value = kwargs.get("start", "")
         self.end_value = kwargs.get("end", "")
         self.comment = discord.ui.InputText(
-            label="Commentaire",
+            label="Comment",
             value=kwargs.get("comment"),
             style=discord.InputTextStyle.multiline,
         )
@@ -139,7 +146,7 @@ class ReservationModal(discord.ui.Modal):
             }
 
             await interaction.response.send_message(
-                "Données invalides. Veuillez cliquer pour corriger.",
+                "Invalid data. Please click to correct.",
                 view=MyView(params, modal=ReservationModal),
                 ephemeral=True,
             )
@@ -150,65 +157,157 @@ class ReservationModal(discord.ui.Modal):
             ephemeral=True,
         )
 
-        forum = get_channel()
-        if forum is None:
-            logging.error("Channel not found.")
-            return
-        if not forum.permissions_for(forum.guild.me).create_public_threads:
-            logging.error("Bot lacks the 'Create Public Threads' permission in this forum channel.")
-            await interaction.followup.send(
-                "Erreur: Le bot n'a pas les permissions nécessaires pour créer des threads.",
-                ephemeral=True,
-            )
-            return
-
-        thread = await forum.create_thread(
-            name=f"Reservation Thread for {self.name.value} by {self.author}",
-            content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
-            auto_archive_duration=60,
-        )
-        logging.info("Thread created: %s (ID: %d)", thread, thread.id)
-
-        # Retrieve the link to the thread
-        thread_link = thread.jump_url
-        logging.debug("Thread link: %s", thread_link)
-
-        # Optionally, send the link back to the user
-        await interaction.followup.send(
-            f"Reservation thread created: [Click here to view it]({thread_link})",
-            ephemeral=True,
-        )
-
-        description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
-        event_data = EventData(
-            title=self.name.value or "Reservation",
-            start_date=f"{self.date.value}T{self.start_value}",
-            end_date=f"{self.date.value}T{self.end_value}",
-            description=description,
-            location=152,
-        )
-        event = await wordpress.create_calendar_event(event_data)
-        # Store the reservation in the database
+        # Validate user
         if interaction.user is None:
             logging.error("Interaction user is None")
             await interaction.followup.send(
-                "Erreur: Impossible de récupérer l'utilisateur.",
+                "Error: Unable to retrieve user.",
                 ephemeral=True,
             )
             return
-        reservation = Reservation(
-            thread_id=thread.id,
-            event_id=event.id,
-            author_id=interaction.user.id,
-            author_name=self.author,
-            title=self.name.value or "Reservation",
+
+        # Validate channel
+        forum = get_channel()
+        if forum is None:
+            logging.error("Channel not found. EVENTS_CHANNEL_ID=%s", EVENTS_CHANNEL_ID)
+            await interaction.followup.send(
+                "Error: The reservation channel is not configured. Please contact an administrator.",
+                ephemeral=True,
+            )
+            return
+
+        if not forum.permissions_for(forum.guild.me).create_public_threads:
+            logging.error(
+                "Bot lacks the 'Create Public Threads' permission in forum channel %s",
+                forum.id,
+            )
+            await interaction.followup.send(
+                "Error: The bot does not have the necessary permissions to create threads.",
+                ephemeral=True,
+            )
+            return
+
+        # Create Discord thread
+        thread = None
+        try:
+            thread = await forum.create_thread(
+                name=f"Reservation Thread for {self.name.value} by {self.author}",
+                content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
+                auto_archive_duration=60,
+            )
+            logging.info("Thread created: %s (ID: %d)", thread, thread.id)
+        except discord.DiscordException:
+            logging.exception("Failed to create Discord thread")
+            await interaction.followup.send(
+                "Error: Unable to create Discord thread. Please contact an administrator.",
+                ephemeral=True,
+            )
+            return
+
+        thread_link = thread.jump_url
+        logging.debug("Thread link: %s", thread_link)
+
+        # Create WordPress event
+        event = None
+        try:
+            description = (
+                (self.comment.value or "")
+                + "<br>"
+                + f'<a href="{thread_link}">Come discuss here</a>'
+            )
+            event_data = EventData(
+                title=self.name.value or "Reservation",
+                start_date=f"{self.date.value}T{self.start_value}",
+                end_date=f"{self.date.value}T{self.end_value}",
+                description=description,
+                location=152,
+            )
+            event = await wordpress.create_calendar_event(event_data)
+            logging.info("WordPress event created: %d", event.id)
+        except WordPressConnectionError as e:
+            logging.error("WordPress connection error: %s", e)
+            # Cleanup: delete the thread since WordPress failed
+            try:
+                await thread.delete()
+                logging.info("Deleted thread %d due to WordPress connection error", thread.id)
+            except Exception as cleanup_error:
+                logging.error("Failed to cleanup thread after WordPress error: %s", cleanup_error)
+
+            await interaction.followup.send(
+                f"❌ {e.user_message}\n\n"
+                "The Discord thread was created but the WordPress event could not be created. "
+                "You can try again later or contact an administrator.",
+                ephemeral=True,
+            )
+            return
+        except WordPressAPIError as e:
+            logging.error("WordPress API error: %s (status: %s)", e, e.status_code)
+            # Cleanup: delete the thread since WordPress failed
+            try:
+                await thread.delete()
+                logging.info("Deleted thread %d due to WordPress API error", thread.id)
+            except Exception as cleanup_error:
+                logging.error("Failed to cleanup thread after WordPress error: %s", cleanup_error)
+
+            await interaction.followup.send(
+                f"❌ {e.user_message}\n\n"
+                "The Discord thread was created but the WordPress event could not be created. "
+                "Please contact an administrator if the problem persists.",
+                ephemeral=True,
+            )
+            return
+        except (WordPressAPIError, WordPressConnectionError):
+            # Already handled above
+            raise
+        except Exception:
+            logging.exception("Unexpected error creating WordPress event")
+            # Cleanup: delete the thread since WordPress failed
+            try:
+                await thread.delete()
+                logging.info("Deleted thread %d due to unexpected error", thread.id)
+            except discord.DiscordException as cleanup_error:
+                logging.error("Failed to cleanup thread after error: %s", cleanup_error)
+
+            await interaction.followup.send(
+                "❌ An unexpected error occurred while creating the WordPress event. "
+                "Please contact an administrator.",
+                ephemeral=True,
+            )
+            return
+
+        # Store reservation in database
+        try:
+            reservation = Reservation(
+                thread_id=thread.id,
+                event_id=event.id,
+                author_id=interaction.user.id,
+                author_name=self.author,
+                title=self.name.value or "Reservation",
+            )
+            await repository.create(reservation)
+            logging.info("Reservation stored in database: thread_id=%d, event_id=%d", thread.id, event.id)
+        except (aiosqlite.IntegrityError, aiosqlite.Error) as e:
+            logging.exception("Failed to store reservation in database: %s", e)
+            # Don't delete thread or WordPress event - they were created successfully
+            # Just log the error and inform the user
+            await interaction.followup.send(
+                "⚠️ The reservation was created but could not be saved to the database. "
+                "The WordPress event and Discord thread were created. Please contact an administrator.",
+                ephemeral=True,
+            )
+            return
+
+        # Success - send confirmation
+        await interaction.followup.send(
+            f"✅ Reservation confirmed for **{self.name.value}** on **{self.date.value}**!\n\n"
+            f"Thread created: [Click here to view it]({thread_link})",
+            ephemeral=True,
         )
-        await repository.create(reservation)
 
 
 @bot.slash_command(
     name="reservation",
-    description="Reserve un créneau à l'EDIL",
+    description="Reserve a slot at EDIL",
     guild_ids=GUILD_IDS,  # Specify the guild  (aka Server ID) ID for testing
 )
 async def reserve(
@@ -217,7 +316,7 @@ async def reserve(
     """Start reservation process with time selection dropdowns."""
     if ctx.author is None:
         await ctx.response.send_message(
-            "Erreur: Impossible de récupérer l'utilisateur.",
+            "Error: Unable to retrieve user.",
             ephemeral=True,
         )
         return
@@ -237,7 +336,7 @@ async def reserve(
             """Continue to modal with other fields."""
             if not self.start_selected or not self.end_selected:
                 await interaction.response.send_message(
-                    "Veuillez sélectionner les heures de début et de fin.",
+                    "Please select the start and end times.",
                     ephemeral=True,
                 )
                 return
@@ -248,13 +347,13 @@ async def reserve(
                 end_time = datetime.datetime.strptime(self.end_selected, "%H:%M")
                 if start_time >= end_time:
                     await interaction.response.send_message(
-                        "L'heure de début doit être avant l'heure de fin.",
+                        "Start time must be before end time.",
                         ephemeral=True,
                     )
                     return
             except ValueError:
                 await interaction.response.send_message(
-                    "Format d'heure invalide.",
+                    "Invalid time format.",
                     ephemeral=True,
                 )
                 return
@@ -271,7 +370,7 @@ async def reserve(
     time_view = ReservationTimeView(author=author_name)
 
     await ctx.response.send_message(
-        "Sélectionnez les heures de début et de fin, puis cliquez sur 'Continuer':",
+        "Select the start and end times, then click 'Continue':",
         view=time_view,
         ephemeral=True,
     )
@@ -279,7 +378,7 @@ async def reserve(
 
 @bot.slash_command(
     name="annulation",
-    description="Annulation de la réservation",
+    description="Cancel the reservation",
     guild_ids=GUILD_IDS,
 )
 async def cancel(ctx: discord.ApplicationContext) -> None:
@@ -290,7 +389,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
         return
 
     if ctx.channel.type != discord.ChannelType.public_thread:
-        await ctx.response.send_message("Pas le bon type de channel !", ephemeral=True)
+        await ctx.response.send_message("Wrong channel type!", ephemeral=True)
         logging.debug("Channel is not a public thread.")
         return
 
@@ -305,13 +404,13 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     # Check if reservation exists in database
     reservation = await repository.get_by_thread_id(thread.id)
     if reservation is None:
-        await ctx.response.send_message("Pas d'évènement WordPress associé !", ephemeral=True)
+        await ctx.response.send_message("No WordPress event associated!", ephemeral=True)
         return
 
     # Check if user is the author of the reservation or has admin permissions
     if ctx.author is None:
         await ctx.response.send_message(
-            "Erreur: Impossible de récupérer l'utilisateur.",
+            "Error: Unable to retrieve user.",
             ephemeral=True,
         )
         return
@@ -325,14 +424,14 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
 
     if not (is_author or is_admin):
         await ctx.response.send_message(
-            "Vous n'êtes pas l'auteur de cette réservation !",
+            "You are not the author of this reservation!",
             ephemeral=True,
         )
         return
 
     # All validations passed, proceed with cancellation
     await ctx.response.send_message(
-        "Réservation annulée. Le thread et l'évènement WordPress seront supprimés.",
+        "Reservation cancelled. The thread and WordPress event will be deleted.",
         ephemeral=True,
     )
 
@@ -340,29 +439,23 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     try:
         await wordpress.delete_calendar_event(reservation.event_id)
         logging.info("WordPress event %d deleted successfully", reservation.event_id)
-    except (aiohttp.ClientError, BotException) as e:
-        logging.error("Failed to delete WordPress event %d: %s", reservation.event_id, e)
-
-    # Remove from database before deleting thread
-    await repository.delete_by_thread_id(thread.id)
-
-    # Delete the thread
-    await thread.delete()
-    logging.info("Thread %d deleted successfully", thread.id)
-
-    # Send confirmation before deleting
-    await ctx.response.send_message(
-        "Réservation annulée. Le thread et l'évènement WordPress seront supprimés.",
-        ephemeral=True,
-    )
-
-    # Delete the WordPress event
-    try:
-        await wordpress.delete_calendar_event(reservation.event_id)
-        logging.info("WordPress event %d deleted successfully", reservation.event_id)
-    except (aiohttp.ClientError, BotException) as e:
-        logging.error("Failed to delete WordPress event %d: %s", reservation.event_id, e)
+    except WordPressConnectionError as e:
+        logging.error(
+            "Connection error deleting WordPress event %d: %s",
+            reservation.event_id,
+            e,
+        )
         # Note: We can't send a followup message after thread deletion, so we log the error
+    except WordPressAPIError as e:
+        logging.error(
+            "API error deleting WordPress event %d: %s (status: %s)",
+            reservation.event_id,
+            e,
+            e.status_code,
+        )
+        # Note: We can't send a followup message after thread deletion, so we log the error
+    except Exception:
+        logging.exception("Unexpected error deleting WordPress event %d", reservation.event_id)
 
     # Remove from database before deleting thread
     await repository.delete_by_thread_id(thread.id)

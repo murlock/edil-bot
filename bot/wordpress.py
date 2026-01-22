@@ -11,6 +11,8 @@ import dotenv
 # Configure logging
 logging.basicConfig(level=logging.DEBUG)
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class EventCalendar:
@@ -31,7 +33,32 @@ class EventData:
 
 
 class BotException(Exception):
-    pass
+    """Base exception for bot errors."""
+
+    def __init__(self, message: str, user_message: str | None = None) -> None:
+        super().__init__(message)
+        self.user_message = user_message or message
+
+
+class WordPressAPIError(BotException):
+    """Exception raised when WordPress API calls fail."""
+
+    def __init__(
+        self, message: str, status_code: int | None = None, user_message: str | None = None
+    ) -> None:
+        super().__init__(message, user_message)
+        self.status_code = status_code
+
+
+class WordPressConnectionError(BotException):
+    """Exception raised when connection to WordPress fails."""
+
+    def __init__(self, message: str, user_message: str | None = None) -> None:
+        default_user_message = (
+            "Unable to connect to WordPress. "
+            "Please try again in a few moments."
+        )
+        super().__init__(message, user_message or default_user_message)
 
 
 class Wordpress:
@@ -68,8 +95,81 @@ class Wordpress:
             url=data["url"],
         )
 
+    async def _make_request_with_retry(
+        self,
+        method: str,
+        url: str,
+        max_retries: int = 3,
+        retry_delay: float = 1.0,
+        **kwargs: Any,
+    ) -> aiohttp.ClientResponse:
+        """Make an HTTP request with retry logic and exponential backoff."""
+        last_exception: Exception | None = None
+
+        for attempt in range(max_retries):
+            try:
+                traces = self._get_trace_config()
+                timeout = aiohttp.ClientTimeout(total=30)  # 30 second timeout
+                async with aiohttp.ClientSession(
+                    trace_configs=traces, timeout=timeout
+                ) as session:
+                    async with session.request(method, url, **kwargs) as response:
+                        # Don't retry on client errors (4xx) except 429 (rate limit)
+                        if response.status < 500 or response.status == 429:
+                            return response
+                        # Retry on server errors (5xx) and rate limits (429)
+                        last_exception = WordPressAPIError(
+                            f"WordPress API returned {response.status}",
+                            status_code=response.status,
+                        )
+                        logger.warning(
+                            "WordPress API error %d on attempt %d/%d for %s %s",
+                            response.status,
+                            attempt + 1,
+                            max_retries,
+                            method,
+                            url,
+                        )
+
+            except aiohttp.ClientError as e:
+                last_exception = WordPressConnectionError(
+                    f"Connection error: {str(e)}",
+                    user_message="WordPress connection error. Please try again.",
+                )
+                logger.warning(
+                    "Connection error on attempt %d/%d for %s %s: %s",
+                    attempt + 1,
+                    max_retries,
+                    method,
+                    url,
+                    e,
+                )
+            except asyncio.TimeoutError as e:
+                last_exception = WordPressConnectionError(
+                    f"Request timeout: {str(e)}",
+                    user_message="Request timed out. Please try again.",
+                )
+                logger.warning(
+                    "Timeout on attempt %d/%d for %s %s",
+                    attempt + 1,
+                    max_retries,
+                    method,
+                    url,
+                )
+
+            # Wait before retrying (exponential backoff)
+            if attempt < max_retries - 1:
+                wait_time = retry_delay * (2**attempt)
+                logger.info("Retrying in %.1f seconds...", wait_time)
+                await asyncio.sleep(wait_time)
+
+        # All retries failed
+        if last_exception:
+            raise last_exception
+        raise WordPressAPIError("Failed to make request after retries")
+
     async def create_calendar_event(self, event_data: EventData) -> EventCalendar:
-        """Create a calendar event in WordPress."""
+        """Create a calendar event in WordPress with retry logic."""
         url = f"{self.base_url}/tribe/events/v1/events"
         data = {
             "title": event_data.title,
@@ -81,22 +181,115 @@ class Wordpress:
             "show_map": True,
             "show_map_link": True,
         }
-        traces = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=traces) as session:
-            async with session.post(url, json=data, auth=self.auth) as response:
-                if response.status == 201:
-                    response_data = await response.json()
-                    return self._create_event_from_response(response_data)
-                raise BotException(f"Failed to create event: {response.status}")
+
+        try:
+            response = await self._make_request_with_retry(
+                "POST", url, json=data, auth=self.auth
+            )
+
+            if response.status == 201:
+                response_data = await response.json()
+                logger.info("Successfully created WordPress event: %s", response_data.get("id"))
+                return self._create_event_from_response(response_data)
+
+            # Handle different error status codes
+            error_body = await response.text()
+            logger.error(
+                "Failed to create WordPress event. Status: %d, Response: %s",
+                response.status,
+                error_body[:200],
+            )
+
+            if response.status == 401:
+                raise WordPressAPIError(
+                    "Authentication failed",
+                    status_code=401,
+                    user_message="WordPress authentication error. Please contact an administrator.",
+                )
+            if response.status == 403:
+                raise WordPressAPIError(
+                    "Permission denied",
+                    status_code=403,
+                    user_message="Insufficient permissions to create an event.",
+                )
+            if response.status == 404:
+                raise WordPressAPIError(
+                    "API endpoint not found",
+                    status_code=404,
+                    user_message="WordPress API is not available. Please contact an administrator.",
+                )
+            if response.status == 429:
+                raise WordPressAPIError(
+                    "Rate limit exceeded",
+                    status_code=429,
+                    user_message="Too many requests. Please wait a few moments.",
+                )
+
+            raise WordPressAPIError(
+                f"Failed to create event: HTTP {response.status}",
+                status_code=response.status,
+                user_message="Erreur lors de la création de l'événement WordPress.",
+            )
+
+        except (WordPressAPIError, WordPressConnectionError):
+            raise
+        except Exception as e:
+            logger.exception("Unexpected error creating WordPress event")
+            raise WordPressAPIError(
+                f"Unexpected error: {str(e)}",
+                user_message="An unexpected error occurred. Please contact an administrator.",
+            ) from e
 
     async def delete_calendar_event(self, event_id: int) -> None:
+        """Delete a calendar event in WordPress with retry logic."""
         url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
-        traces = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=traces) as session:
-            async with session.delete(url, auth=self.auth) as response:
-                if response.status == 200:
-                    return await response.json()
-                raise BotException(f"Failed to delete event: {response.status}")
+
+        try:
+            response = await self._make_request_with_retry("DELETE", url, auth=self.auth)
+
+            if response.status == 200:
+                logger.info("Successfully deleted WordPress event: %d", event_id)
+                return
+
+            error_body = await response.text()
+            logger.error(
+                "Failed to delete WordPress event %d. Status: %d, Response: %s",
+                event_id,
+                response.status,
+                error_body[:200],
+            )
+
+            if response.status == 404:
+                logger.warning("Event %d not found in WordPress (may have been already deleted)", event_id)
+                return  # Event doesn't exist, consider it deleted
+
+            if response.status == 401:
+                raise WordPressAPIError(
+                    "Authentication failed",
+                    status_code=401,
+                    user_message="WordPress authentication error.",
+                )
+            if response.status == 403:
+                raise WordPressAPIError(
+                    "Permission denied",
+                    status_code=403,
+                    user_message="Insufficient permissions to delete the event.",
+                )
+
+            raise WordPressAPIError(
+                f"Failed to delete event: HTTP {response.status}",
+                status_code=response.status,
+                user_message="Error deleting WordPress event.",
+            )
+
+        except (WordPressAPIError, WordPressConnectionError):
+            raise
+        except Exception as e:
+            logger.exception("Unexpected error deleting WordPress event %d", event_id)
+            raise WordPressAPIError(
+                f"Unexpected error: {str(e)}",
+                user_message="An unexpected error occurred during deletion.",
+            ) from e
 
 
 async def main():

@@ -28,11 +28,12 @@ async def test_create_event() -> None:
             "url": "https://qualif.edil33.fr/event/test-event-3/",
         }
     )
+    mock_response.text = AsyncMock(return_value="")
     mock_response.__aenter__ = AsyncMock(return_value=mock_response)
     mock_response.__aexit__ = AsyncMock(return_value=None)
 
-    # Mock the post method
-    mock_post = MagicMock(return_value=mock_response)
+    # Mock the request method (used by _make_request_with_retry)
+    mock_request = MagicMock(return_value=mock_response)
 
     event_data = EventData(
         title="Test Event",
@@ -42,7 +43,7 @@ async def test_create_event() -> None:
         location=1,
     )
 
-    with patch("aiohttp.ClientSession.post", mock_post):
+    with patch.object(wp, "_make_request_with_retry", return_value=mock_response):
         event = await wp.create_calendar_event(event_data)
 
     assert event == EventCalendar(id=1, url="https://qualif.edil33.fr/event/test-event-3/")

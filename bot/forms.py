@@ -27,7 +27,7 @@ class TimeSelectView(discord.ui.View):
         self.end_selected: str | None = kwargs.get("end")
 
     @discord.ui.select(
-        placeholder="Sélectionnez l'heure de début",
+        placeholder="Select start time",
         options=generate_time_options(),
         min_values=1,
         max_values=1,
@@ -41,7 +41,7 @@ class TimeSelectView(discord.ui.View):
         await interaction.response.defer()
 
     @discord.ui.select(
-        placeholder="Sélectionnez l'heure de fin",
+        placeholder="Select end time",
         options=generate_time_options(),
         min_values=1,
         max_values=1,
@@ -61,7 +61,7 @@ class MyView(discord.ui.View):
         self.params = params
         self.modal = modal
 
-    @discord.ui.button(label="Corriger les données", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Correct the data", style=discord.ButtonStyle.primary)
     async def retry_button(self, _button, interaction: discord.Interaction):
         # Créer une nouvelle modal
         new_modal = self.modal(

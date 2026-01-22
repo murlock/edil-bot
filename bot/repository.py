@@ -73,27 +73,42 @@ class ReservationRepository:
             if reservation.created_at
             else datetime.now().isoformat()
         )
-        async with aiosqlite.connect(self.db_path) as db:
-            await db.execute(
-                """
-                INSERT INTO reservations (thread_id, event_id, author_id, author_name, title, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
+        try:
+            async with aiosqlite.connect(self.db_path) as db:
+                await db.execute(
+                    """
+                    INSERT INTO reservations (thread_id, event_id, author_id, author_name, title, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        reservation.thread_id,
+                        reservation.event_id,
+                        reservation.author_id,
+                        reservation.author_name,
+                        reservation.title,
+                        created_at,
+                    ),
+                )
+                await db.commit()
+                logger.info(
+                    "Reservation created: thread_id=%d, event_id=%d",
                     reservation.thread_id,
                     reservation.event_id,
-                    reservation.author_id,
-                    reservation.author_name,
-                    reservation.title,
-                    created_at,
-                ),
-            )
-            await db.commit()
-            logger.info(
-                "Reservation created: thread_id=%d, event_id=%d",
+                )
+        except aiosqlite.IntegrityError as e:
+            logger.error(
+                "Database integrity error creating reservation: thread_id=%d, error=%s",
                 reservation.thread_id,
-                reservation.event_id,
+                e,
             )
+            raise
+        except aiosqlite.Error as e:
+            logger.error(
+                "Database error creating reservation: thread_id=%d, error=%s",
+                reservation.thread_id,
+                e,
+            )
+            raise
 
     async def get_by_thread_id(self, thread_id: int) -> Optional[Reservation]:
         """Get a reservation by thread ID."""
