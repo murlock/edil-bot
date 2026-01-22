@@ -184,8 +184,8 @@ class ReservationModal(discord.ui.Modal):
         thread = None
         try:
             thread = await forum.create_thread(
-                name=f"Reservation Thread for {self.name.value} by {self.author}",
-                content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date}",
+                name=f"[{self.date}] {self.start_value}-{self.end_value} {self.name.value}",
+                content=f"{self.author}: {self.comment.value}",
                 auto_archive_duration=60,
             )
             logging.info("Thread created: %s (ID: %d)", thread, thread.id)
