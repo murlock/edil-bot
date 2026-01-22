@@ -107,6 +107,15 @@ class Wordpress:
                 timeout = aiohttp.ClientTimeout(total=30)  # 30 second timeout
                 async with aiohttp.ClientSession(trace_configs=traces, timeout=timeout) as session:
                     async with session.request(method, url, **kwargs) as response:
+                        # Log status immediately
+                        logger.debug(
+                            "HTTP %s %s -> Status: %d (attempt %d/%d)",
+                            method,
+                            url,
+                            response.status,
+                            attempt + 1,
+                            max_retries,
+                        )
                         # Don't retry on client errors (4xx) except 429 (rate limit)
                         if response.status < 500 or response.status == 429:
                             return response
@@ -124,18 +133,33 @@ class Wordpress:
                             url,
                         )
 
-            except aiohttp.ClientError as e:
+            except aiohttp.ClientConnectionError as e:
                 last_exception = WordPressConnectionError(
                     f"Connection error: {str(e)}",
                     user_message="WordPress connection error. Please try again.",
                 )
                 logger.warning(
-                    "Connection error on attempt %d/%d for %s %s: %s",
+                    "Connection error (connection closed) on attempt %d/%d for %s %s: %s (type: %s)",
                     attempt + 1,
                     max_retries,
                     method,
                     url,
                     e,
+                    type(e).__name__,
+                )
+            except aiohttp.ClientError as e:
+                last_exception = WordPressConnectionError(
+                    f"Client error: {str(e)}",
+                    user_message="WordPress connection error. Please try again.",
+                )
+                logger.warning(
+                    "Client error on attempt %d/%d for %s %s: %s (type: %s)",
+                    attempt + 1,
+                    max_retries,
+                    method,
+                    url,
+                    e,
+                    type(e).__name__,
                 )
             except asyncio.TimeoutError as e:
                 last_exception = WordPressConnectionError(
@@ -178,18 +202,40 @@ class Wordpress:
         try:
             response = await self._make_request_with_retry("POST", url, json=data, auth=self.auth)
 
+            # Log response status immediately
+            logger.info("WordPress API response status: %d for POST %s", response.status, url)
+
             if response.status == 201:
-                response_data = await response.json()
-                logger.info("Successfully created WordPress event: %s", response_data.get("id"))
-                return self._create_event_from_response(response_data)
+                try:
+                    response_data = await response.json()
+                    logger.info("Successfully created WordPress event: %s", response_data.get("id"))
+                    return self._create_event_from_response(response_data)
+                except Exception as json_error:
+                    logger.error(
+                        "Failed to parse JSON response. Status: %d, Error: %s",
+                        response.status,
+                        json_error,
+                    )
+                    raise WordPressAPIError(
+                        f"Invalid response format. Status: {response.status}",
+                        status_code=response.status,
+                        user_message="WordPress returned an invalid response. Please contact an administrator.",
+                    ) from json_error
 
             # Handle different error status codes
-            error_body = await response.text()
-            logger.error(
-                "Failed to create WordPress event. Status: %d, Response: %s",
-                response.status,
-                error_body[:200],
-            )
+            try:
+                error_body = await response.text()
+                logger.error(
+                    "Failed to create WordPress event. Status: %d, Response: %s",
+                    response.status,
+                    error_body[:200] if error_body else "(empty body)",
+                )
+            except Exception as read_error:
+                logger.error(
+                    "Failed to read error response body. Status: %d, Error: %s",
+                    response.status,
+                    read_error,
+                )
 
             if response.status == 401:
                 raise WordPressAPIError(
@@ -224,10 +270,38 @@ class Wordpress:
 
         except (WordPressAPIError, WordPressConnectionError):
             raise
+        except aiohttp.ClientConnectionError as e:
+            logger.error(
+                "Connection error creating WordPress event. URL: %s, Error: %s",
+                url,
+                str(e),
+            )
+            raise WordPressConnectionError(
+                f"Connection closed: {str(e)}",
+                user_message="Unable to connect to WordPress. Please try again in a few moments.",
+            ) from e
         except Exception as e:
-            logger.exception("Unexpected error creating WordPress event")
+            logger.exception(
+                "Unexpected error creating WordPress event. URL: %s, Error type: %s, Error: %s",
+                url,
+                type(e).__name__,
+                str(e),
+            )
+            # Try to extract status code if available
+            status_code = None
+            if hasattr(e, "status"):
+                status_code = e.status
+            elif hasattr(e, "status_code"):
+                status_code = e.status_code
+
+            error_msg = f"Unexpected error: {str(e)}"
+            if status_code:
+                error_msg += f" (Status: {status_code})"
+                logger.error("Error had status code: %d", status_code)
+
             raise WordPressAPIError(
-                f"Unexpected error: {str(e)}",
+                error_msg,
+                status_code=status_code,
                 user_message="An unexpected error occurred. Please contact an administrator.",
             ) from e
 
