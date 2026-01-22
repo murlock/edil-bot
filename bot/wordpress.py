@@ -206,16 +206,84 @@ class Wordpress:
             logger.info("WordPress API response status: %d for POST %s", response.status, url)
 
             if response.status == 201:
+                # Read headers first (they're available even if body connection closes)
+                location = response.headers.get("Location", "")
+                logger.debug("Response Location header: %s", location or "(not present)")
+                
+                # Try to read response body
                 try:
                     response_data = await response.json()
-                    logger.info("Successfully created WordPress event: %s", response_data.get("id"))
-                    return self._create_event_from_response(response_data)
+                    event_id = response_data.get("id")
+                    if event_id:
+                        logger.info("Successfully created WordPress event: %s", event_id)
+                        return self._create_event_from_response(response_data)
+                    else:
+                        logger.warning("Response data missing 'id' field: %s", list(response_data.keys()) if response_data else "None")
+                        # Fall back to Location header if available
+                        if location:
+                            try:
+                                event_id = int(location.rstrip("/").split("/")[-1])
+                                logger.info("Using event ID %d from Location header", event_id)
+                                return EventCalendar(id=event_id, url=location)
+                            except (ValueError, IndexError):
+                                pass
+                        raise WordPressAPIError(
+                            "Event created but response missing event ID",
+                            status_code=201,
+                            user_message="Event was created but we couldn't retrieve its ID. Please check WordPress.",
+                        )
+                except (aiohttp.ClientConnectionError, ConnectionError) as conn_error:
+                    # Connection closed while reading body, but we got 201 - event was created
+                    logger.warning(
+                        "Connection closed after 201 response. Event was created successfully. Error: %s",
+                        conn_error,
+                    )
+                    # Use Location header as fallback
+                    if location:
+                        try:
+                            event_id = int(location.rstrip("/").split("/")[-1])
+                            logger.info(
+                                "Extracted event ID %d from Location header (connection closed during body read)",
+                                event_id,
+                            )
+                            return EventCalendar(id=event_id, url=location)
+                        except (ValueError, IndexError) as parse_error:
+                            logger.warning(
+                                "Could not extract event ID from Location '%s': %s",
+                                location,
+                                parse_error,
+                            )
+                    
+                    # Event was created (201) but we can't get the ID
+                    # This is still a success case - the event exists in WordPress
+                    logger.info(
+                        "Event created successfully (201) but cannot retrieve ID. Location: %s",
+                        location or "(not available)",
+                    )
+                    raise WordPressAPIError(
+                        f"Event created but connection closed: {str(conn_error)}",
+                        status_code=201,
+                        user_message="Event was created successfully in WordPress, but we couldn't retrieve its details. The event should be visible in WordPress.",
+                    ) from conn_error
                 except Exception as json_error:
                     logger.error(
-                        "Failed to parse JSON response. Status: %d, Error: %s",
+                        "Failed to parse JSON response. Status: %d, Error: %s, Error type: %s",
                         response.status,
                         json_error,
+                        type(json_error).__name__,
                     )
+                    # Try Location header as fallback
+                    if location:
+                        try:
+                            event_id = int(location.rstrip("/").split("/")[-1])
+                            logger.info(
+                                "Extracted event ID %d from Location header after JSON parse error",
+                                event_id,
+                            )
+                            return EventCalendar(id=event_id, url=location)
+                        except (ValueError, IndexError):
+                            pass
+                    
                     raise WordPressAPIError(
                         f"Invalid response format. Status: {response.status}",
                         status_code=response.status,
