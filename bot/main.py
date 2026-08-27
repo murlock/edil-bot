@@ -1,11 +1,11 @@
 import datetime
 import logging
 import os
-from dataclasses import dataclass
 
 import discord
 from dotenv import load_dotenv
 
+from .db import ReservationStore
 from .forms import MyView
 from .wordpress import BotException, Wordpress
 
@@ -29,20 +29,21 @@ wordpress: Wordpress = Wordpress(
     username=os.getenv("WP_USERNAME", ""),
     app_password=os.getenv("WP_APP_PASSWORD", ""),
 )
-
-@dataclass
-class Reservation:
-    event_id: int
-    author_id: int
-
-
-EVENT_WORPDPRESS_ID: dict[int, Reservation] = {}
+reservations: ReservationStore = ReservationStore(
+    host=os.getenv("DB_HOST", "localhost"),
+    port=int(os.getenv("DB_PORT", "3306")),
+    user=os.getenv("DB_USER", ""),
+    password=os.getenv("DB_PASSWORD", ""),
+    database=os.getenv("DB_NAME", "edil_bot"),
+)
 
 
 @bot.event
 async def on_ready() -> None:
     if bot.user is None:
         return
+    # connect() is idempotent, so a gateway reconnect firing on_ready again is harmless.
+    await reservations.connect()
     print(f"Logged in as {bot.user.name} - {bot.user.id}")
 
 
@@ -209,7 +210,33 @@ class ReservationModal(discord.ui.Modal):
                 ephemeral=True,
             )
             return
-        EVENT_WORPDPRESS_ID[thread.id] = Reservation(event_id=event.id, author_id=self.author_id)
+
+        try:
+            await reservations.save(
+                thread_id=thread.id,
+                event_id=event.id,
+                author_id=self.author_id,
+                author_name=self.author,
+                event_title=self.name.value or "Reservation",
+            )
+        except Exception:
+            logging.exception(
+                "Failed to persist reservation for thread %s; rolling back WordPress event %s.",
+                thread.id,
+                event.id,
+            )
+            try:
+                await wordpress.delete_calendar_event(event.id)
+            except BotException:
+                logging.exception("Failed to roll back WordPress event %s after DB failure.", event.id)
+            await thread.send(
+                "⚠️ Une erreur est survenue lors de l'enregistrement de la réservation. "
+                "Merci de contacter un administrateur."
+            )
+            await interaction.followup.send(
+                "⚠️ La réservation n'a pas pu être enregistrée correctement. Un administrateur a été notifié.",
+                ephemeral=True,
+            )
 
 
 @bot.slash_command(
@@ -269,13 +296,13 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             ephemeral=True,
         )
         return
-    if thread.id not in EVENT_WORPDPRESS_ID:
+    reservation = await reservations.get(thread.id)
+    if reservation is None:
         await ctx.response.send_message(
             "Pas d'évènement WordPress associé !",
             ephemeral=True,
         )
         return
-    reservation = EVENT_WORPDPRESS_ID[thread.id]
     is_author = ctx.author.id == reservation.author_id
     # TODO: manage_threads currently lets any moderator with thread management cancel
     # someone else's reservation. Consider tightening this to guild_permissions.administrator,
@@ -298,7 +325,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     # )
 
     await wordpress.delete_calendar_event(reservation.event_id)
-    del EVENT_WORPDPRESS_ID[thread.id]
+    await reservations.delete(thread.id)
 
 
 def main() -> None:
