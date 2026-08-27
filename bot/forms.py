@@ -13,6 +13,7 @@ class MyView(discord.ui.View):
         # Créer une nouvelle modal
         new_modal = self.modal(
             author=self.params["author"],
+            author_id=self.params["author_id"],
             name=self.params["name"],
             date=self.params["date"],
             start=self.params["start"],

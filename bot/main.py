@@ -1,6 +1,7 @@
 import datetime
 import logging
 import os
+from dataclasses import dataclass
 
 import discord
 from dotenv import load_dotenv
@@ -29,7 +30,13 @@ wordpress: Wordpress = Wordpress(
     app_password=os.getenv("WP_APP_PASSWORD", ""),
 )
 
-EVENT_WORPDPRESS_ID = {}
+@dataclass
+class Reservation:
+    event_id: int
+    author_id: int
+
+
+EVENT_WORPDPRESS_ID: dict[int, Reservation] = {}
 
 
 @bot.event
@@ -66,9 +73,10 @@ def get_channel() -> discord.ForumChannel | None:
 
 
 class ReservationModal(discord.ui.Modal):
-    def __init__(self, author: str, **kwargs: str | None) -> None:
+    def __init__(self, author: str, author_id: int, **kwargs: str | None) -> None:
         super().__init__(title="Reservation à l'EDIL")
         self.author = author
+        self.author_id = author_id
         self.name = discord.ui.InputText(
             label="Titre de l'évènement", placeholder="Titre", value=kwargs.get("name")
         )
@@ -135,6 +143,7 @@ class ReservationModal(discord.ui.Modal):
             # view.add_item(retry_button)
             params = {
                 "author": self.author,
+                "author_id": self.author_id,
                 "name": self.name.value,
                 "date": self.date.value,
                 "start": self.start.value,
@@ -200,7 +209,7 @@ class ReservationModal(discord.ui.Modal):
                 ephemeral=True,
             )
             return
-        EVENT_WORPDPRESS_ID[thread.id] = event.id
+        EVENT_WORPDPRESS_ID[thread.id] = Reservation(event_id=event.id, author_id=self.author_id)
 
 
 @bot.slash_command(
@@ -211,7 +220,7 @@ class ReservationModal(discord.ui.Modal):
 async def reserve(
     ctx: discord.ApplicationContext,
 ) -> None:
-    modal: ReservationModal = ReservationModal(author=ctx.author.name)
+    modal: ReservationModal = ReservationModal(author=ctx.author.name, author_id=ctx.author.id)
     await ctx.send_modal(modal)
 
 
@@ -266,6 +275,21 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             ephemeral=True,
         )
         return
+    reservation = EVENT_WORPDPRESS_ID[thread.id]
+    is_author = ctx.author.id == reservation.author_id
+    # TODO: manage_threads currently lets any moderator with thread management cancel
+    # someone else's reservation. Consider tightening this to guild_permissions.administrator,
+    # or to membership in a specific staff role (e.g. checking a ROLE_ID env var against
+    # ctx.author.roles), if that's too broad for this server.
+    is_admin = (
+        isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
+    )
+    if not is_author and not is_admin:
+        await ctx.response.send_message(
+            "Vous n'êtes pas l'auteur de cette réservation !",
+            ephemeral=True,
+        )
+        return
     await thread.delete()
     # this is not possible as we have deleted the thread
     # await ctx.response.send_message(
@@ -273,7 +297,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     #    ephemeral=True,
     # )
 
-    await wordpress.delete_calendar_event(EVENT_WORPDPRESS_ID[thread.id])
+    await wordpress.delete_calendar_event(reservation.event_id)
     del EVENT_WORPDPRESS_ID[thread.id]
 
 
