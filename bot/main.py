@@ -6,7 +6,7 @@ import discord
 from dotenv import load_dotenv
 
 from .forms import MyView
-from .wordpress import Wordpress
+from .wordpress import BotException, Wordpress
 
 logging.basicConfig(level=logging.INFO)
 load_dotenv(verbose=True)
@@ -180,13 +180,26 @@ class ReservationModal(discord.ui.Modal):
         )
 
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
-        event = await wordpress.create_calendar_event(
-            title=self.name.value or "Reservation",
-            start_date=f"{self.date.value}T{self.start.value}",
-            end_date=f"{self.date.value}T{self.end.value}",
-            description=description,
-            location=152,
-        )
+        try:
+            event = await wordpress.create_calendar_event(
+                title=self.name.value or "Reservation",
+                start_date=f"{self.date.value}T{self.start.value}",
+                end_date=f"{self.date.value}T{self.end.value}",
+                description=description,
+                location=152,
+            )
+        except BotException:
+            logging.exception("Failed to create WordPress calendar event for thread %s.", thread.id)
+            await thread.send(
+                "⚠️ La réservation a bien été enregistrée ici, mais la synchronisation avec le calendrier "
+                "WordPress a échoué. Merci de contacter un administrateur."
+            )
+            await interaction.followup.send(
+                "⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier WordPress. "
+                "Un administrateur a été notifié dans le thread.",
+                ephemeral=True,
+            )
+            return
         EVENT_WORPDPRESS_ID[thread.id] = event.id
 
 
