@@ -40,6 +40,10 @@ asyncio_mode = "auto"
 [tool.mypy]
 # strict = true
 
+[[tool.mypy.overrides]]
+module = "aiomysql.*"
+ignore_missing_imports = true
+
 [dependency-groups]
 dev = [
     "mypy>=1.16.1",

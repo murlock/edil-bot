@@ -308,9 +308,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     # someone else's reservation. Consider tightening this to guild_permissions.administrator,
     # or to membership in a specific staff role (e.g. checking a ROLE_ID env var against
     # ctx.author.roles), if that's too broad for this server.
-    is_admin = (
-        isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
-    )
+    is_admin = isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
     if not is_author and not is_admin:
         await ctx.response.send_message(
             "Vous n'êtes pas l'auteur de cette réservation !",

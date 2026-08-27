@@ -31,5 +31,5 @@ upgrade:
 	uv lock --upgrade
 	uv sync --all-groups
 
-test:
+tests:
 	uv run pytest tests/
