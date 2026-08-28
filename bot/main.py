@@ -49,8 +49,9 @@ async def on_ready() -> None:
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
+    guild_name = ctx.guild.name if ctx.guild else "DM"
     await ctx.response.send_message(
-        f"Hello {ctx.author.name}! in f{ctx.guild.name} f{ctx.channel.type}!",
+        f"Hello {ctx.author.name}! in {guild_name} {ctx.channel.type}!",
         ephemeral=True,
     )
     print(ctx.channel.id, ctx.channel.type)
