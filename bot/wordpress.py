@@ -117,6 +117,7 @@ async def main():
         print("Event created:", event)
     except BotException as e:
         print("==> bot has met an error", e)
+        return
     except Exception as e:
         print(e)
         raise
