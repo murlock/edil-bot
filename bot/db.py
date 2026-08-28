@@ -8,7 +8,7 @@ logging.basicConfig(level=logging.INFO)
 
 @dataclass
 class Reservation:
-    event_id: int
+    event_id: int | None
     author_id: int
     author_name: str
     event_title: str
@@ -59,7 +59,7 @@ class ReservationStore:
                     """
                     CREATE TABLE IF NOT EXISTS reservations (
                         thread_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-                        event_id BIGINT UNSIGNED NOT NULL,
+                        event_id BIGINT UNSIGNED NULL,
                         author_id BIGINT UNSIGNED NOT NULL,
                         author_name VARCHAR(255) NOT NULL DEFAULT '',
                         event_title VARCHAR(255) NOT NULL DEFAULT '',
@@ -84,13 +84,26 @@ class ReservationStore:
                             f"ALTER TABLE reservations ADD COLUMN {column} VARCHAR(255) NOT NULL DEFAULT ''"
                         )
 
+                # Migration for tables created before event_id was allowed to be NULL
+                # (a NULL event_id means the WordPress sync failed when the reservation was created).
+                await cur.execute(
+                    """
+                    SELECT IS_NULLABLE FROM information_schema.columns
+                    WHERE table_schema = %s AND table_name = 'reservations' AND column_name = 'event_id'
+                    """,
+                    (self._database,),
+                )
+                row = await cur.fetchone()
+                if row is not None and row[0] == "NO":
+                    await cur.execute("ALTER TABLE reservations MODIFY COLUMN event_id BIGINT UNSIGNED NULL")
+
     def _require_pool(self) -> aiomysql.Pool:
         if self._pool is None:
             raise RuntimeError("ReservationStore.connect() must be awaited before use.")
         return self._pool
 
     async def save(
-        self, thread_id: int, event_id: int, author_id: int, author_name: str, event_title: str
+        self, thread_id: int, event_id: int | None, author_id: int, author_name: str, event_title: str
     ) -> None:
         pool = self._require_pool()
         async with pool.acquire() as conn:

@@ -267,6 +267,7 @@ class ReservationModal(discord.ui.Modal):
         )
 
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
+        event = None
         try:
             event = await wordpress.create_calendar_event(
                 title=self.name.value or "Reservation",
@@ -279,19 +280,18 @@ class ReservationModal(discord.ui.Modal):
             logging.exception("Failed to create WordPress calendar event for thread %s.", thread.id)
             await thread.send(
                 "⚠️ La réservation a bien été enregistrée ici, mais la synchronisation avec le calendrier "
-                "WordPress a échoué. Merci de contacter un administrateur."
+                "WordPress a échoué. Un administrateur devra créer l'évènement manuellement."
             )
             await interaction.followup.send(
                 "⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier WordPress. "
                 "Un administrateur a été notifié dans le thread.",
                 ephemeral=True,
             )
-            return
 
         try:
             await reservations.save(
                 thread_id=thread.id,
-                event_id=event.id,
+                event_id=event.id if event is not None else None,
                 author_id=self.author_id,
                 author_name=self.author,
                 event_title=self.name.value or "Reservation",
@@ -300,12 +300,13 @@ class ReservationModal(discord.ui.Modal):
             logging.exception(
                 "Failed to persist reservation for thread %s; rolling back WordPress event %s.",
                 thread.id,
-                event.id,
+                event.id if event is not None else None,
             )
-            try:
-                await wordpress.delete_calendar_event(event.id)
-            except BotException:
-                logging.exception("Failed to roll back WordPress event %s after DB failure.", event.id)
+            if event is not None:
+                try:
+                    await wordpress.delete_calendar_event(event.id)
+                except BotException:
+                    logging.exception("Failed to roll back WordPress event %s after DB failure.", event.id)
             await thread.send(
                 "⚠️ Une erreur est survenue lors de l'enregistrement de la réservation. "
                 "Merci de contacter un administrateur."
@@ -376,7 +377,7 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     reservation = await reservations.get(thread.id)
     if reservation is None:
         await ctx.response.send_message(
-            "Pas d'évènement WordPress associé !",
+            "Aucune réservation trouvée pour ce thread !",
             ephemeral=True,
         )
         return
@@ -392,14 +393,24 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             ephemeral=True,
         )
         return
-    await thread.delete()
-    # this is not possible as we have deleted the thread
-    # await ctx.response.send_message(
-    #    "Thread effacé !",
-    #    ephemeral=True,
-    # )
+    await ctx.response.send_message("Réservation annulée, ce thread est maintenant fermé.")
+    await thread.edit(archived=True, locked=True, reason="Réservation annulée.")
 
-    await wordpress.delete_calendar_event(reservation.event_id)
+    if reservation.event_id is not None:
+        try:
+            await wordpress.delete_calendar_event(reservation.event_id)
+        except BotException:
+            logging.exception(
+                "Failed to delete WordPress event %s for thread %s.", reservation.event_id, thread.id
+            )
+            await thread.send(
+                "⚠️ La suppression de l'évènement WordPress a échoué. Merci de le supprimer manuellement."
+            )
+    else:
+        logging.info(
+            "No WordPress event associated with thread %s; sync had failed at creation time.", thread.id
+        )
+
     await reservations.delete(thread.id)
 
 

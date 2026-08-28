@@ -67,6 +67,26 @@ async def test_save_and_get_roundtrip(store: ReservationStore) -> None:
 
 
 @pytest.mark.asyncio
+async def test_save_and_get_with_null_event_id(store: ReservationStore) -> None:
+    """event_id is None when WordPress sync failed at reservation creation time; the
+    reservation must still be persisted and retrievable so `/annulation` keeps working."""
+    thread_id = _random_thread_id()
+    await store.save(
+        thread_id=thread_id,
+        event_id=None,
+        author_id=123456,
+        author_name="Alice",
+        event_title="Anniversaire",
+    )
+    try:
+        assert await store.get(thread_id) == Reservation(
+            event_id=None, author_id=123456, author_name="Alice", event_title="Anniversaire"
+        )
+    finally:
+        await store.delete(thread_id)
+
+
+@pytest.mark.asyncio
 async def test_save_upserts_existing_thread(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
     await store.save(thread_id=thread_id, event_id=1, author_id=2, author_name="Bob", event_title="Reunion")
@@ -155,6 +175,16 @@ async def test_migration_backfills_columns_on_older_table() -> None:
         assert reservation.author_id == 2
         assert reservation.author_name == ""
         assert reservation.event_title == ""
+
+        # event_id must now accept NULL (WordPress sync failures are persisted, not dropped).
+        other_thread_id = _random_thread_id()
+        await migrated_store.save(
+            thread_id=other_thread_id, event_id=None, author_id=3, author_name="Eve", event_title="Test"
+        )
+        other_reservation = await migrated_store.get(other_thread_id)
+        assert other_reservation is not None
+        assert other_reservation.event_id is None
+        await migrated_store.delete(other_thread_id)
     finally:
         await migrated_store.delete(thread_id)
         await migrated_store.close()
