@@ -15,7 +15,7 @@ load_dotenv(verbose=True)
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
-GUILD_IDS = os.getenv("GUILD_IDS", "").split(",")
+GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
 
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
