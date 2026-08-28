@@ -44,7 +44,7 @@ async def on_ready() -> None:
         return
     # connect() is idempotent, so a gateway reconnect firing on_ready again is harmless.
     await reservations.connect()
-    print(f"Logged in as {bot.user.name} - {bot.user.id}")
+    logging.info("Logged in as %s - %s", bot.user.name, bot.user.id)
 
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
@@ -54,20 +54,22 @@ async def hello(ctx: discord.ApplicationContext) -> None:
         f"Hello {ctx.author.name}! in {guild_name} {ctx.channel.type}!",
         ephemeral=True,
     )
-    print(ctx.channel.id, ctx.channel.type)
+    logging.info("%s %s", ctx.channel.id, ctx.channel.type)
 
 
 def get_channel() -> discord.ForumChannel | None:
-    print("Checking...")
+    logging.info("Checking...")
     channel = bot.get_channel(EVENTS_CHANNEL_ID)
     if channel is None:
-        print(
-            f"Channel with ID {EVENTS_CHANNEL_ID} not found. Please verify the ID and ensure the bot has access."
+        logging.error(
+            "Channel with ID %s not found. Please verify the ID and ensure the bot has access.",
+            EVENTS_CHANNEL_ID,
         )
         return None
     if isinstance(channel, discord.abc.PrivateChannel) or channel.type != discord.ChannelType.forum:
-        print(
-            f"Channel with ID {EVENTS_CHANNEL_ID} is not a forum channel. Please ensure the channel is configured as a forum."
+        logging.error(
+            "Channel with ID %s is not a forum channel. Please ensure the channel is configured as a forum.",
+            EVENTS_CHANNEL_ID,
         )
         return None
     forum: discord.ForumChannel = channel  # type: ignore
@@ -170,7 +172,7 @@ class ReservationModal(discord.ui.Modal):
             logging.error("Channel not found.")
             return
         if not forum.permissions_for(forum.guild.me).create_public_threads:
-            print("Bot lacks the 'Create Public Threads' permission in this forum channel.")
+            logging.error("Bot lacks the 'Create Public Threads' permission in this forum channel.")
             return
 
         thread = await forum.create_thread(
@@ -178,11 +180,11 @@ class ReservationModal(discord.ui.Modal):
             content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
             auto_archive_duration=60,
         )
-        print(thread, thread.id)
+        logging.info("%s %s", thread, thread.id)
 
         # Retrieve the link to the thread
         thread_link = thread.jump_url
-        print(f"Thread link: {thread_link}")
+        logging.info("Thread link: %s", thread_link)
 
         # Optionally, send the link back to the user
         await interaction.followup.send(
@@ -269,9 +271,9 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
             "Pas le bon type de channel !",
             ephemeral=True,
         )
-        print("Channel is not a forum channel.")
+        logging.error("Channel is not a forum channel.")
         return
-    print(ctx.channel.id, ctx.channel.type)
+    logging.info("%s %s", ctx.channel.id, ctx.channel.type)
     thread = ctx.bot.get_channel(ctx.channel.id)
     if thread is None:
         await ctx.response.send_message(
@@ -329,10 +331,10 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
 
 def main() -> None:
     if TOKEN is None:
-        print("No token provided. Please set the DISCORD_TOKEN environment variable.")
+        logging.error("No token provided. Please set the DISCORD_TOKEN environment variable.")
         return
 
-    print("Running bot...")
+    logging.info("Running bot...")
     bot.run(TOKEN)
 
 
