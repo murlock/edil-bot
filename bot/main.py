@@ -1,6 +1,7 @@
 import datetime
 import logging
 import os
+import re
 
 import dateparser
 import discord
@@ -20,6 +21,48 @@ GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
 
 DATE_PARSER_SETTINGS = {"PREFER_DATES_FROM": "future"}
 MAX_RESERVATION_ADVANCE_DAYS = 14
+
+# Matches "14", "14h", "14h30", "14:30" — anything else is rejected before it
+# ever reaches dateparser, which otherwise silently misreads bare inputs like
+# "14" as a day-of-month or "14h" as the current time instead of an hour.
+TIME_INPUT_RE = re.compile(r"^\s*([01]?\d|2[0-3])\s*(?:[:hH]\s*([0-5]\d)?)?\s*$")
+
+FRENCH_WEEKDAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+FRENCH_MONTHS = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+]
+
+
+def parse_time_input(value: str) -> datetime.time | None:
+    match = TIME_INPUT_RE.match(value)
+    if not match:
+        return None
+    hour, minute = match.group(1), match.group(2) or "00"
+    parsed = dateparser.parse(f"{hour}:{minute}", languages=["fr"])
+    return parsed.time() if parsed else None
+
+
+def format_time(time: datetime.time) -> str:
+    if time.minute == 0:
+        return f"{time.hour}h"
+    return f"{time.hour}h{time.minute:02d}"
+
+
+def format_thread_name(date: datetime.date, start: datetime.time, end: datetime.time, author: str) -> str:
+    weekday = FRENCH_WEEKDAYS[date.weekday()]
+    month = FRENCH_MONTHS[date.month - 1]
+    return f"[{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
 
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
@@ -97,16 +140,18 @@ class ReservationModal(discord.ui.Modal):
         self.parsed_date: datetime.date | None = None
         self.start = discord.ui.InputText(
             label="Début",
-            placeholder="HH:MM",
+            placeholder="14:30, 14h30, 14h",
             value=kwargs.get("start"),
             style=discord.InputTextStyle.short,
         )
         self.end = discord.ui.InputText(
             label="Fin",
-            placeholder="HH:MM",
+            placeholder="14:30, 14h30, 14h",
             value=kwargs.get("end"),
             style=discord.InputTextStyle.short,
         )
+        self.start_time: datetime.time | None = None
+        self.end_time: datetime.time | None = None
         self.comment = discord.ui.InputText(
             label="Commentaire",
             value=kwargs.get("comment"),
@@ -140,13 +185,17 @@ class ReservationModal(discord.ui.Modal):
             if not self.start.value or not self.end.value:
                 errors.append("Les heures de début et de fin doivent être renseignées.")
             else:
-                try:
-                    start_time = datetime.datetime.strptime(self.start.value or "", "%H:%M")
-                    end_time = datetime.datetime.strptime(self.end.value or "", "%H:%M")
-                    if start_time >= end_time:
-                        errors.append("L'heure de début doit être avant l'heure de fin.")
-                except ValueError:
-                    errors.append("Les heures de début et de fin doivent être au format HH:MM.")
+                start_time = parse_time_input(self.start.value)
+                end_time = parse_time_input(self.end.value)
+                if start_time is None or end_time is None:
+                    errors.append(
+                        "Les heures de début et de fin doivent être au format HH:MM ou HHhMM (ex : 14:30, 14h30, 14h)."
+                    )
+                elif start_time >= end_time:
+                    errors.append("L'heure de début doit être avant l'heure de fin.")
+                else:
+                    self.start_time = start_time
+                    self.end_time = end_time
         except Exception:
             logging.exception("An error occurred while processing the reservation.")
             errors.append("Une erreur est survenue, merci de contacter un administrateur.")
@@ -177,7 +226,10 @@ class ReservationModal(discord.ui.Modal):
             return
 
         assert self.parsed_date is not None
+        assert self.start_time is not None
+        assert self.end_time is not None
         date_str = self.parsed_date.isoformat()
+        thread_name = format_thread_name(self.parsed_date, self.start_time, self.end_time, self.author)
 
         await interaction.response.send_message(
             f"Reservation confirmed for {self.name.value} on {date_str}!",
@@ -193,7 +245,7 @@ class ReservationModal(discord.ui.Modal):
             return
 
         thread = await forum.create_thread(
-            name=f"Reservation Thread for {self.name.value} by {self.author}",
+            name=thread_name,
             content=f"Reservation details:\nName: {self.name.value}\nDate: {date_str}",
             auto_archive_duration=60,
         )
