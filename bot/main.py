@@ -251,6 +251,11 @@ class ReservationModal(discord.ui.Modal):
         )
         logging.info("%s %s", thread, thread.id)
 
+        try:
+            await thread.add_user(discord.Object(id=self.author_id))
+        except discord.HTTPException:
+            logging.exception("Failed to add author %s to thread %s.", self.author_id, thread.id)
+
         # Retrieve the link to the thread
         thread_link = thread.jump_url
         logging.info("Thread link: %s", thread_link)
