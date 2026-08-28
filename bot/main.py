@@ -122,34 +122,34 @@ class ReservationModal(discord.ui.Modal):
         errors: list[str] = []
         try:
             if not self.name.value or len(self.name.value) < 3:
-                errors.append("Name must be at least 3 characters long.")
+                errors.append("Le titre doit contenir au moins 3 caractères.")
             parsed = dateparser.parse(
                 self.date.value or "", languages=["fr"], settings=DATE_PARSER_SETTINGS
             )
             if parsed is None:
-                errors.append("Date is invalid. Please provide a valid date (e.g. 2026-09-15, demain).")
+                errors.append("Date invalide. Merci d'indiquer une date valide (ex : 2026-09-15, demain).")
             else:
                 reservation_date = parsed.date()
                 today = datetime.date.today()
                 if reservation_date < today:
-                    errors.append("Date must be in the future.")
+                    errors.append("La date doit être dans le futur.")
                 elif (reservation_date - today).days > MAX_RESERVATION_ADVANCE_DAYS:
-                    errors.append(f"Date must be within the next {MAX_RESERVATION_ADVANCE_DAYS} days.")
+                    errors.append(f"La date doit être dans les {MAX_RESERVATION_ADVANCE_DAYS} prochains jours.")
                 else:
                     self.parsed_date = reservation_date
             if not self.start.value or not self.end.value:
-                errors.append("Start and end times must be provided.")
+                errors.append("Les heures de début et de fin doivent être renseignées.")
             else:
                 try:
                     start_time = datetime.datetime.strptime(self.start.value or "", "%H:%M")
                     end_time = datetime.datetime.strptime(self.end.value or "", "%H:%M")
                     if start_time >= end_time:
-                        errors.append("Start time must be before end time.")
+                        errors.append("L'heure de début doit être avant l'heure de fin.")
                 except ValueError:
-                    errors.append("Start and end times must be in the format HH:MM.")
+                    errors.append("Les heures de début et de fin doivent être au format HH:MM.")
         except Exception:
             logging.exception("An error occurred while processing the reservation.")
-            errors.append("An error occurred, please contact an admin")
+            errors.append("Une erreur est survenue, merci de contacter un administrateur.")
         return errors
 
     async def callback(self, interaction: discord.Interaction) -> None:
@@ -168,8 +168,9 @@ class ReservationModal(discord.ui.Modal):
                 "comment": self.comment.value,
             }
 
+            error_list = "\n".join(f"- {error}" for error in errors)
             await interaction.response.send_message(
-                "Données invalides. Veuillez cliquer pour corriger.",
+                f"Données invalides :\n{error_list}\nVeuillez cliquer pour corriger.",
                 view=MyView(params, modal=ReservationModal),
                 ephemeral=True,
             )

@@ -58,7 +58,7 @@ async def test_past_date_is_rejected() -> None:
 
     errors = modal.get_errors()
 
-    assert "Date must be in the future." in errors
+    assert "La date doit être dans le futur." in errors
     assert modal.parsed_date is None
 
 
@@ -80,7 +80,7 @@ async def test_date_beyond_max_advance_is_rejected() -> None:
 
     errors = modal.get_errors()
 
-    assert f"Date must be within the next {MAX_RESERVATION_ADVANCE_DAYS} days." in errors
+    assert f"La date doit être dans les {MAX_RESERVATION_ADVANCE_DAYS} prochains jours." in errors
     assert modal.parsed_date is None
 
 
@@ -90,5 +90,5 @@ async def test_unparseable_date_is_rejected() -> None:
 
     errors = modal.get_errors()
 
-    assert any(error.startswith("Date is invalid.") for error in errors)
+    assert any(error.startswith("Date invalide.") for error in errors)
     assert modal.parsed_date is None
