@@ -2,6 +2,7 @@ import datetime
 import logging
 import os
 
+import dateparser
 import discord
 from dotenv import load_dotenv
 
@@ -16,6 +17,9 @@ load_dotenv(verbose=True)
 TOKEN = os.getenv("DISCORD_TOKEN")
 EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
 GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
+
+DATE_PARSER_SETTINGS = {"PREFER_DATES_FROM": "future"}
+MAX_RESERVATION_ADVANCE_DAYS = 14
 
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
@@ -86,10 +90,11 @@ class ReservationModal(discord.ui.Modal):
         )
         self.date = discord.ui.InputText(
             label="Date",
-            placeholder="YYYY-MM-DD",
+            placeholder="YYYY-MM-DD, demain, dans 3 jours...",
             value=kwargs.get("date"),
             style=discord.InputTextStyle.short,
         )
+        self.parsed_date: datetime.date | None = None
         self.start = discord.ui.InputText(
             label="Début",
             placeholder="HH:MM",
@@ -118,12 +123,20 @@ class ReservationModal(discord.ui.Modal):
         try:
             if not self.name.value or len(self.name.value) < 3:
                 errors.append("Name must be at least 3 characters long.")
-            try:
-                date = datetime.datetime.strptime(self.date.value or "", "%Y-%m-%d")
-                if date < datetime.datetime.now():
+            parsed = dateparser.parse(
+                self.date.value or "", languages=["fr"], settings=DATE_PARSER_SETTINGS
+            )
+            if parsed is None:
+                errors.append("Date is invalid. Please provide a valid date (e.g. 2026-09-15, demain).")
+            else:
+                reservation_date = parsed.date()
+                today = datetime.date.today()
+                if reservation_date < today:
                     errors.append("Date must be in the future.")
-            except ValueError:
-                errors.append("Date must be in the format YYYY-MM-DD.")
+                elif (reservation_date - today).days > MAX_RESERVATION_ADVANCE_DAYS:
+                    errors.append(f"Date must be within the next {MAX_RESERVATION_ADVANCE_DAYS} days.")
+                else:
+                    self.parsed_date = reservation_date
             if not self.start.value or not self.end.value:
                 errors.append("Start and end times must be provided.")
             else:
@@ -162,8 +175,11 @@ class ReservationModal(discord.ui.Modal):
             )
             return
 
+        assert self.parsed_date is not None
+        date_str = self.parsed_date.isoformat()
+
         await interaction.response.send_message(
-            f"Reservation confirmed for {self.name.value} on {self.date.value}!",
+            f"Reservation confirmed for {self.name.value} on {date_str}!",
             ephemeral=True,
         )
 
@@ -177,7 +193,7 @@ class ReservationModal(discord.ui.Modal):
 
         thread = await forum.create_thread(
             name=f"Reservation Thread for {self.name.value} by {self.author}",
-            content=f"Reservation details:\nName: {self.name.value}\nDate: {self.date.value}",
+            content=f"Reservation details:\nName: {self.name.value}\nDate: {date_str}",
             auto_archive_duration=60,
         )
         logging.info("%s %s", thread, thread.id)
@@ -196,8 +212,8 @@ class ReservationModal(discord.ui.Modal):
         try:
             event = await wordpress.create_calendar_event(
                 title=self.name.value or "Reservation",
-                start_date=f"{self.date.value}T{self.start.value}",
-                end_date=f"{self.date.value}T{self.end.value}",
+                start_date=f"{date_str}T{self.start.value}",
+                end_date=f"{date_str}T{self.end.value}",
                 description=description,
                 location=152,
             )
