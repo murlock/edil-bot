@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 from .db import ReservationStore
 from .forms import MyView
-from .wordpress import BotException, Wordpress
+from .wordpress import Wordpress, WordpressMulti
 
 logging.basicConfig(level=logging.INFO)
 load_dotenv(verbose=True)
@@ -64,18 +64,45 @@ def format_thread_name(date: datetime.date, start: datetime.time, end: datetime.
     month = FRENCH_MONTHS[date.month - 1]
     return f"[{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
 
+
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
 intents.messages = True  # Enable message-related events
 # intents.guilds = True    # Enable guild-related events
 # intents.message_content = True  # Required for processing message content, is it needed
 
+
+def _load_wordpress_sites() -> WordpressMulti:
+    """Build the set of WordPress sites to sync reservations to.
+
+    Site 1 falls back to the older single-site WP_* env vars so existing deployments
+    keep working unchanged after upgrading to multi-site support. Site 2 is opt-in:
+    it's only added when WP_SITE2_URL is set.
+    """
+    sites: dict[str, Wordpress] = {
+        "site1": Wordpress(
+            url=os.getenv("WP_SITE1_URL", "") or os.getenv("WP_URL", ""),
+            username=os.getenv("WP_SITE1_USERNAME", "") or os.getenv("WP_USERNAME", ""),
+            app_password=os.getenv("WP_SITE1_APP_PASSWORD", "") or os.getenv("WP_APP_PASSWORD", ""),
+        )
+    }
+    venues: dict[str, int] = {
+        "site1": int(os.getenv("WP_SITE1_VENUE", "") or os.getenv("WP_VENUE", "152")),
+    }
+
+    if os.getenv("WP_SITE2_URL"):
+        sites["site2"] = Wordpress(
+            url=os.getenv("WP_SITE2_URL", ""),
+            username=os.getenv("WP_SITE2_USERNAME", ""),
+            app_password=os.getenv("WP_SITE2_APP_PASSWORD", ""),
+        )
+        venues["site2"] = int(os.getenv("WP_SITE2_VENUE", "152"))
+
+    return WordpressMulti(sites=sites, venues=venues)
+
+
 bot: discord.Bot = discord.Bot(intents=intents)
-wordpress: Wordpress = Wordpress(
-    url=os.getenv("WP_URL", ""),
-    username=os.getenv("WP_USERNAME", ""),
-    app_password=os.getenv("WP_APP_PASSWORD", ""),
-)
+wordpress: WordpressMulti = _load_wordpress_sites()
 reservations: ReservationStore = ReservationStore(
     host=os.getenv("DB_HOST", "localhost"),
     port=int(os.getenv("DB_PORT", "3306")),
@@ -168,9 +195,7 @@ class ReservationModal(discord.ui.Modal):
         try:
             if not self.name.value or len(self.name.value) < 3:
                 errors.append("Le titre doit contenir au moins 3 caractères.")
-            parsed = dateparser.parse(
-                self.date.value or "", languages=["fr"], settings=DATE_PARSER_SETTINGS
-            )
+            parsed = dateparser.parse(self.date.value or "", languages=["fr"], settings=DATE_PARSER_SETTINGS)
             if parsed is None:
                 errors.append("Date invalide. Merci d'indiquer une date valide (ex : 2026-09-15, demain).")
             else:
@@ -271,46 +296,65 @@ class ReservationModal(discord.ui.Modal):
         )
 
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
-        event = None
-        try:
-            event = await wordpress.create_calendar_event(
-                title=self.name.value or "Reservation",
-                start_date=f"{date_str}T{self.start.value}",
-                end_date=f"{date_str}T{self.end.value}",
-                description=description,
-                location=152,
+        result = await wordpress.create_calendar_event(
+            title=self.name.value or "Reservation",
+            start_date=f"{date_str}T{self.start.value}",
+            end_date=f"{date_str}T{self.end.value}",
+            description=description,
+        )
+        for site_key, error in result.failures.items():
+            logging.error(
+                "Failed to create WordPress calendar event on %s for thread %s.",
+                site_key,
+                thread.id,
+                exc_info=error,
             )
-        except BotException:
-            logging.exception("Failed to create WordPress calendar event for thread %s.", thread.id)
-            await thread.send(
-                "⚠️ La réservation a bien été enregistrée ici, mais la synchronisation avec le calendrier "
-                "WordPress a échoué. Un administrateur devra créer l'évènement manuellement."
-            )
-            await interaction.followup.send(
-                "⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier WordPress. "
-                "Un administrateur a été notifié dans le thread.",
-                ephemeral=True,
-            )
+        if result.failures:
+            failed_sites = ", ".join(sorted(result.failures))
+            if result.events:
+                await thread.send(
+                    f"⚠️ La synchronisation avec le calendrier WordPress a échoué pour : {failed_sites}. "
+                    "Un administrateur devra créer l'évènement manuellement sur ce(s) site(s)."
+                )
+                await interaction.followup.send(
+                    f"⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier "
+                    f"WordPress pour : {failed_sites}. Un administrateur a été notifié dans le thread.",
+                    ephemeral=True,
+                )
+            else:
+                await thread.send(
+                    "⚠️ La réservation a bien été enregistrée ici, mais la synchronisation avec le calendrier "
+                    "WordPress a échoué. Un administrateur devra créer l'évènement manuellement."
+                )
+                await interaction.followup.send(
+                    "⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier WordPress. "
+                    "Un administrateur a été notifié dans le thread.",
+                    ephemeral=True,
+                )
 
         try:
             await reservations.save(
                 thread_id=thread.id,
-                event_id=event.id if event is not None else None,
                 author_id=self.author_id,
                 author_name=self.author,
                 event_title=self.name.value or "Reservation",
             )
+            for site_key, event in result.events.items():
+                await reservations.save_event(thread_id=thread.id, site_key=site_key, event_id=event.id)
         except Exception:
             logging.exception(
-                "Failed to persist reservation for thread %s; rolling back WordPress event %s.",
+                "Failed to persist reservation for thread %s; rolling back WordPress event(s) %s.",
                 thread.id,
-                event.id if event is not None else None,
+                {site_key: event.id for site_key, event in result.events.items()},
             )
-            if event is not None:
-                try:
-                    await wordpress.delete_calendar_event(event.id)
-                except BotException:
-                    logging.exception("Failed to roll back WordPress event %s after DB failure.", event.id)
+            if result.events:
+                rollback = await wordpress.delete_calendar_event(
+                    {site_key: event.id for site_key, event in result.events.items()}
+                )
+                for site_key, error in rollback.failures.items():
+                    logging.error(
+                        "Failed to roll back WordPress event on %s after DB failure.", site_key, exc_info=error
+                    )
             await thread.send(
                 "⚠️ Une erreur est survenue lors de l'enregistrement de la réservation. "
                 "Merci de contacter un administrateur."
@@ -400,15 +444,18 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     await ctx.response.send_message("Réservation annulée, ce thread est maintenant fermé.")
     await thread.edit(archived=True, locked=True, reason="Réservation annulée.")
 
-    if reservation.event_id is not None:
-        try:
-            await wordpress.delete_calendar_event(reservation.event_id)
-        except BotException:
-            logging.exception(
-                "Failed to delete WordPress event %s for thread %s.", reservation.event_id, thread.id
+    events = await reservations.get_events(thread.id)
+    if events:
+        result = await wordpress.delete_calendar_event(events)
+        for site_key, error in result.failures.items():
+            logging.error(
+                "Failed to delete WordPress event on %s for thread %s.", site_key, thread.id, exc_info=error
             )
+        if result.failures:
+            failed_sites = ", ".join(sorted(result.failures))
             await thread.send(
-                "⚠️ La suppression de l'évènement WordPress a échoué. Merci de le supprimer manuellement."
+                f"⚠️ La suppression de l'évènement WordPress a échoué pour : {failed_sites}. "
+                "Merci de le supprimer manuellement."
             )
     else:
         logging.info(

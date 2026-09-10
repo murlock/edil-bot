@@ -8,7 +8,6 @@ logging.basicConfig(level=logging.INFO)
 
 @dataclass
 class Reservation:
-    event_id: int | None
     author_id: int
     author_name: str
     event_title: str
@@ -59,7 +58,6 @@ class ReservationStore:
                     """
                     CREATE TABLE IF NOT EXISTS reservations (
                         thread_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-                        event_id BIGINT UNSIGNED NULL,
                         author_id BIGINT UNSIGNED NOT NULL,
                         author_name VARCHAR(255) NOT NULL DEFAULT '',
                         event_title VARCHAR(255) NOT NULL DEFAULT '',
@@ -84,41 +82,49 @@ class ReservationStore:
                             f"ALTER TABLE reservations ADD COLUMN {column} VARCHAR(255) NOT NULL DEFAULT ''"
                         )
 
-                # Migration for tables created before event_id was allowed to be NULL
-                # (a NULL event_id means the WordPress sync failed when the reservation was created).
                 await cur.execute(
                     """
-                    SELECT IS_NULLABLE FROM information_schema.columns
-                    WHERE table_schema = %s AND table_name = 'reservations' AND column_name = 'event_id'
-                    """,
-                    (self._database,),
+                    CREATE TABLE IF NOT EXISTS wp_events (
+                        thread_id BIGINT UNSIGNED NOT NULL,
+                        site_key VARCHAR(32) NOT NULL,
+                        event_id BIGINT UNSIGNED NOT NULL,
+                        PRIMARY KEY (thread_id, site_key)
+                    )
+                    """
                 )
-                row = await cur.fetchone()
-                if row is not None and row[0] == "NO":
-                    await cur.execute("ALTER TABLE reservations MODIFY COLUMN event_id BIGINT UNSIGNED NULL")
+
+                # Migration from the single-site schema: reservations.event_id used to hold
+                # the (only) WordPress event id directly. Multi-site support moved that into
+                # wp_events (one row per thread/site), so backfill any leftover data under
+                # site_key='site1' and drop the now-unused column.
+                if "event_id" in existing_columns:
+                    await cur.execute(
+                        """
+                        INSERT IGNORE INTO wp_events (thread_id, site_key, event_id)
+                        SELECT thread_id, 'site1', event_id FROM reservations WHERE event_id IS NOT NULL
+                        """
+                    )
+                    await cur.execute("ALTER TABLE reservations DROP COLUMN event_id")
 
     def _require_pool(self) -> aiomysql.Pool:
         if self._pool is None:
             raise RuntimeError("ReservationStore.connect() must be awaited before use.")
         return self._pool
 
-    async def save(
-        self, thread_id: int, event_id: int | None, author_id: int, author_name: str, event_title: str
-    ) -> None:
+    async def save(self, thread_id: int, author_id: int, author_name: str, event_title: str) -> None:
         pool = self._require_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
-                    INSERT INTO reservations (thread_id, event_id, author_id, author_name, event_title)
-                    VALUES (%s, %s, %s, %s, %s) AS new
+                    INSERT INTO reservations (thread_id, author_id, author_name, event_title)
+                    VALUES (%s, %s, %s, %s) AS new
                     ON DUPLICATE KEY UPDATE
-                        event_id = new.event_id,
                         author_id = new.author_id,
                         author_name = new.author_name,
                         event_title = new.event_title
                     """,
-                    (thread_id, event_id, author_id, author_name, event_title),
+                    (thread_id, author_id, author_name, event_title),
                 )
 
     async def get(self, thread_id: int) -> Reservation | None:
@@ -126,16 +132,41 @@ class ReservationStore:
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT event_id, author_id, author_name, event_title FROM reservations WHERE thread_id = %s",
+                    "SELECT author_id, author_name, event_title FROM reservations WHERE thread_id = %s",
                     (thread_id,),
                 )
                 row = await cur.fetchone()
                 if row is None:
                     return None
-                return Reservation(event_id=row[0], author_id=row[1], author_name=row[2], event_title=row[3])
+                return Reservation(author_id=row[0], author_name=row[1], event_title=row[2])
 
     async def delete(self, thread_id: int) -> None:
         pool = self._require_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
+                await cur.execute("DELETE FROM wp_events WHERE thread_id = %s", (thread_id,))
                 await cur.execute("DELETE FROM reservations WHERE thread_id = %s", (thread_id,))
+
+    async def save_event(self, thread_id: int, site_key: str, event_id: int) -> None:
+        """Record that `thread_id` has a WordPress event on `site_key`. Called once per
+        site that successfully created an event; sites that fail simply have no row here."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    INSERT INTO wp_events (thread_id, site_key, event_id)
+                    VALUES (%s, %s, %s) AS new
+                    ON DUPLICATE KEY UPDATE event_id = new.event_id
+                    """,
+                    (thread_id, site_key, event_id),
+                )
+
+    async def get_events(self, thread_id: int) -> dict[str, int]:
+        """Return {site_key: event_id} for every WordPress site an event was created on."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT site_key, event_id FROM wp_events WHERE thread_id = %s", (thread_id,))
+                rows = await cur.fetchall()
+                return {row[0]: row[1] for row in rows}

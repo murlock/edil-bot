@@ -53,35 +53,30 @@ async def test_save_and_get_roundtrip(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
     await store.save(
         thread_id=thread_id,
-        event_id=42,
         author_id=123456,
         author_name="Alice",
         event_title="Anniversaire",
     )
     try:
         assert await store.get(thread_id) == Reservation(
-            event_id=42, author_id=123456, author_name="Alice", event_title="Anniversaire"
+            author_id=123456, author_name="Alice", event_title="Anniversaire"
         )
     finally:
         await store.delete(thread_id)
 
 
 @pytest.mark.asyncio
-async def test_save_and_get_with_null_event_id(store: ReservationStore) -> None:
-    """event_id is None when WordPress sync failed at reservation creation time; the
-    reservation must still be persisted and retrievable so `/annulation` keeps working."""
+async def test_get_events_empty_when_wordpress_sync_failed(store: ReservationStore) -> None:
+    """A reservation can exist without any wp_events row when WordPress sync failed at
+    creation time; the reservation must still be persisted and retrievable so
+    `/annulation` keeps working."""
     thread_id = _random_thread_id()
-    await store.save(
-        thread_id=thread_id,
-        event_id=None,
-        author_id=123456,
-        author_name="Alice",
-        event_title="Anniversaire",
-    )
+    await store.save(thread_id=thread_id, author_id=123456, author_name="Alice", event_title="Anniversaire")
     try:
         assert await store.get(thread_id) == Reservation(
-            event_id=None, author_id=123456, author_name="Alice", event_title="Anniversaire"
+            author_id=123456, author_name="Alice", event_title="Anniversaire"
         )
+        assert await store.get_events(thread_id) == {}
     finally:
         await store.delete(thread_id)
 
@@ -89,25 +84,48 @@ async def test_save_and_get_with_null_event_id(store: ReservationStore) -> None:
 @pytest.mark.asyncio
 async def test_save_upserts_existing_thread(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, event_id=1, author_id=2, author_name="Bob", event_title="Reunion")
+    await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion")
     try:
-        await store.save(
-            thread_id=thread_id, event_id=99, author_id=2, author_name="Bob", event_title="Reunion (updated)"
-        )
+        await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion (updated)")
         reservation = await store.get(thread_id)
         assert reservation is not None
-        assert reservation.event_id == 99
         assert reservation.event_title == "Reunion (updated)"
     finally:
         await store.delete(thread_id)
 
 
 @pytest.mark.asyncio
-async def test_delete_removes_reservation(store: ReservationStore) -> None:
+async def test_save_and_get_events_roundtrip(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, event_id=1, author_id=2, author_name="Carl", event_title="Test")
+    await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion")
+    try:
+        await store.save_event(thread_id=thread_id, site_key="site1", event_id=42)
+        await store.save_event(thread_id=thread_id, site_key="site2", event_id=99)
+        assert await store.get_events(thread_id) == {"site1": 42, "site2": 99}
+    finally:
+        await store.delete(thread_id)
+
+
+@pytest.mark.asyncio
+async def test_save_event_upserts_existing_site(store: ReservationStore) -> None:
+    thread_id = _random_thread_id()
+    await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion")
+    try:
+        await store.save_event(thread_id=thread_id, site_key="site1", event_id=1)
+        await store.save_event(thread_id=thread_id, site_key="site1", event_id=2)
+        assert await store.get_events(thread_id) == {"site1": 2}
+    finally:
+        await store.delete(thread_id)
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_reservation_and_events(store: ReservationStore) -> None:
+    thread_id = _random_thread_id()
+    await store.save(thread_id=thread_id, author_id=2, author_name="Carl", event_title="Test")
+    await store.save_event(thread_id=thread_id, site_key="site1", event_id=1)
     await store.delete(thread_id)
     assert await store.get(thread_id) is None
+    assert await store.get_events(thread_id) == {}
 
 
 @pytest.mark.asyncio
@@ -122,7 +140,7 @@ async def test_connect_is_idempotent(store: ReservationStore) -> None:
     # not raise or lose the existing pool/schema.
     await store.connect()
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, event_id=1, author_id=2, author_name="Dana", event_title="Test")
+    await store.save(thread_id=thread_id, author_id=2, author_name="Dana", event_title="Test")
     try:
         assert await store.get(thread_id) is not None
     finally:
@@ -171,19 +189,20 @@ async def test_migration_backfills_columns_on_older_table() -> None:
     try:
         reservation = await migrated_store.get(thread_id)
         assert reservation is not None
-        assert reservation.event_id == 1
         assert reservation.author_id == 2
         assert reservation.author_name == ""
         assert reservation.event_title == ""
 
-        # event_id must now accept NULL (WordPress sync failures are persisted, not dropped).
+        # The pre-multi-site event_id column must have been backfilled into wp_events
+        # under site_key='site1' and dropped from reservations.
+        assert await migrated_store.get_events(thread_id) == {"site1": 1}
+
+        # A reservation can be saved with no WordPress event at all (sync failure).
         other_thread_id = _random_thread_id()
-        await migrated_store.save(
-            thread_id=other_thread_id, event_id=None, author_id=3, author_name="Eve", event_title="Test"
-        )
+        await migrated_store.save(thread_id=other_thread_id, author_id=3, author_name="Eve", event_title="Test")
         other_reservation = await migrated_store.get(other_thread_id)
         assert other_reservation is not None
-        assert other_reservation.event_id is None
+        assert await migrated_store.get_events(other_thread_id) == {}
         await migrated_store.delete(other_thread_id)
     finally:
         await migrated_store.delete(thread_id)

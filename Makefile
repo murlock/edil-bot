@@ -32,5 +32,7 @@ upgrade:
 	uv lock --upgrade
 	uv sync --all-groups
 
+.PHONY: tests
+
 tests:
 	uv run pytest tests/
