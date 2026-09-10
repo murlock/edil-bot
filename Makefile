@@ -16,8 +16,8 @@ pylint:
 	uv run pylint bot/ tests/
 
 run:
-	docker compose up
-	#uv run -m bot.main $(ARGS)
+	docker compose build
+	docker compose up --force-recreate
 
 clean:
 	rm -rf $(VENV_DIR)

@@ -202,6 +202,10 @@ class ReservationModal(discord.ui.Modal):
         return errors
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        # Acknowledge immediately: get_errors() (dateparser, etc.) can take longer than
+        # Discord's 3s window for the initial response, which would otherwise raise
+        # "Unknown interaction" (404 / error 10062) once we finally try to respond.
+        await interaction.response.defer(ephemeral=True)
         errors = self.get_errors()
         if errors:
             logging.error("Errors: %s", ",".join(errors))
@@ -218,7 +222,7 @@ class ReservationModal(discord.ui.Modal):
             }
 
             error_list = "\n".join(f"- {error}" for error in errors)
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"Données invalides :\n{error_list}\nVeuillez cliquer pour corriger.",
                 view=MyView(params, modal=ReservationModal),
                 ephemeral=True,
@@ -231,7 +235,7 @@ class ReservationModal(discord.ui.Modal):
         date_str = self.parsed_date.isoformat()
         thread_name = format_thread_name(self.parsed_date, self.start_time, self.end_time, self.author)
 
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"Reservation confirmed for {self.name.value} on {date_str}!",
             ephemeral=True,
         )
