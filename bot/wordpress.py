@@ -8,8 +8,7 @@ from typing import Any
 import aiohttp
 import dotenv
 
-# Configure logging
-logging.basicConfig(level=logging.DEBUG)
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -76,22 +75,46 @@ class Wordpress:
             "show_map": True,
             "show_map_link": True,
         }
+        logger.info("Creating calendar event %r on %s (%s -> %s)", title, self.url, start_date, end_date)
+        logger.debug("Create event payload for %s: %s", self.url, data)
         traces = self._get_trace_config()
         async with aiohttp.ClientSession(trace_configs=traces) as session:
             async with session.post(url, json=data, auth=self.auth) as response:
                 if response.status == 201:
                     data = await response.json()
-                    return self._create_event_from_response(data)
-                raise BotException(f"Failed to create event: {response.status}")
+                    event = self._create_event_from_response(data)
+                    logger.info("Created calendar event id=%s url=%s on %s", event.id, event.url, self.url)
+                    return event
+                body = await response.text()
+                logger.error(
+                    "Failed to create event on %s: HTTP %s POST %s\nrequest body: %s\nresponse body: %s",
+                    self.url,
+                    response.status,
+                    url,
+                    data,
+                    body,
+                )
+                raise BotException(f"Failed to create event: {response.status} {body}")
 
     async def delete_calendar_event(self, event_id: int) -> None:
         url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
+        logger.info("Deleting calendar event id=%s on %s", event_id, self.url)
         traces = self._get_trace_config()
         async with aiohttp.ClientSession(trace_configs=traces) as session:
             async with session.delete(url, auth=self.auth) as response:
                 if response.status == 200:
+                    logger.info("Deleted calendar event id=%s on %s", event_id, self.url)
                     return await response.json()
-                raise BotException(f"Failed to delete event: {response.status}")
+                body = await response.text()
+                logger.error(
+                    "Failed to delete event id=%s on %s: HTTP %s DELETE %s\nresponse body: %s",
+                    event_id,
+                    self.url,
+                    response.status,
+                    url,
+                    body,
+                )
+                raise BotException(f"Failed to delete event: {response.status} {body}")
 
 
 @dataclass
@@ -148,6 +171,7 @@ class WordpressMulti:
                 status=status,
             )
 
+        logger.info("Creating calendar event %r on sites %s", title, self.site_keys)
         results = await asyncio.gather(
             *(_create(site_key) for site_key in self.site_keys), return_exceptions=True
         )
@@ -158,6 +182,7 @@ class WordpressMulti:
             if isinstance(result, BaseException):
                 assert isinstance(result, Exception)
                 failures[site_key] = result
+                logger.error("Failed to create event on site %s", site_key, exc_info=result)
             else:
                 events[site_key] = result
         return CreateResult(events=events, failures=failures)
@@ -184,6 +209,43 @@ class WordpressMulti:
         return DeleteResult(succeeded=succeeded, failures=failures)
 
 
+def load_sites_from_env(verbose: bool | None = None) -> WordpressMulti:
+    """Build the set of WordPress sites to sync reservations to, from env vars.
+
+    Site 1 falls back to the older single-site WP_* env vars so existing deployments
+    keep working unchanged after upgrading to multi-site support. Site 2 is opt-in:
+    it's only added when WP_SITE2_URL is set.
+
+    `verbose` (raw request/response method+url+status tracing) defaults to the
+    WP_VERBOSE env var when not passed explicitly, so it can be toggled in prod
+    without a code change.
+    """
+    if verbose is None:
+        verbose = os.getenv("WP_VERBOSE", "").strip().lower() in ("1", "true", "yes")
+    sites: dict[str, Wordpress] = {
+        "site1": Wordpress(
+            url=os.getenv("WP_SITE1_URL", "") or os.getenv("WP_URL", ""),
+            username=os.getenv("WP_SITE1_USERNAME", "") or os.getenv("WP_USERNAME", ""),
+            app_password=os.getenv("WP_SITE1_APP_PASSWORD", "") or os.getenv("WP_APP_PASSWORD", ""),
+            verbose=verbose,
+        )
+    }
+    venues: dict[str, int] = {
+        "site1": int(os.getenv("WP_SITE1_VENUE", "") or os.getenv("WP_VENUE", "152")),
+    }
+
+    if os.getenv("WP_SITE2_URL"):
+        sites["site2"] = Wordpress(
+            url=os.getenv("WP_SITE2_URL", ""),
+            username=os.getenv("WP_SITE2_USERNAME", ""),
+            app_password=os.getenv("WP_SITE2_APP_PASSWORD", ""),
+            verbose=verbose,
+        )
+        venues["site2"] = int(os.getenv("WP_SITE2_VENUE", "152"))
+
+    return WordpressMulti(sites=sites, venues=venues)
+
+
 async def main():
     dotenv.load_dotenv(verbose=True)
     url = os.getenv("WP_URL", "")
@@ -192,8 +254,8 @@ async def main():
     wp = Wordpress(url, username=username, app_password=app_password, verbose=True)
 
     now = datetime.datetime.now()
-    start = now.strftime(r"%Y/%m/%d") + "T16:00"
-    end = now.strftime(r"%Y/%m/%d") + "T18:00"
+    start = now.strftime(r"%Y-%m-%d") + " 16:00:00"
+    end = now.strftime(r"%Y-%m-%d") + " 18:00:00"
 
     # IDEA: ajout du lien discord pour la discussion
     try:

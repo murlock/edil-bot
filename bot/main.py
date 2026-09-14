@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 from .db import ReservationStore
 from .forms import MyView
-from .wordpress import Wordpress, WordpressMulti
+from .wordpress import WordpressMulti, load_sites_from_env
 
 logging.basicConfig(level=logging.INFO)
 load_dotenv(verbose=True)
@@ -72,37 +72,8 @@ intents.messages = True  # Enable message-related events
 # intents.message_content = True  # Required for processing message content, is it needed
 
 
-def _load_wordpress_sites() -> WordpressMulti:
-    """Build the set of WordPress sites to sync reservations to.
-
-    Site 1 falls back to the older single-site WP_* env vars so existing deployments
-    keep working unchanged after upgrading to multi-site support. Site 2 is opt-in:
-    it's only added when WP_SITE2_URL is set.
-    """
-    sites: dict[str, Wordpress] = {
-        "site1": Wordpress(
-            url=os.getenv("WP_SITE1_URL", "") or os.getenv("WP_URL", ""),
-            username=os.getenv("WP_SITE1_USERNAME", "") or os.getenv("WP_USERNAME", ""),
-            app_password=os.getenv("WP_SITE1_APP_PASSWORD", "") or os.getenv("WP_APP_PASSWORD", ""),
-        )
-    }
-    venues: dict[str, int] = {
-        "site1": int(os.getenv("WP_SITE1_VENUE", "") or os.getenv("WP_VENUE", "152")),
-    }
-
-    if os.getenv("WP_SITE2_URL"):
-        sites["site2"] = Wordpress(
-            url=os.getenv("WP_SITE2_URL", ""),
-            username=os.getenv("WP_SITE2_USERNAME", ""),
-            app_password=os.getenv("WP_SITE2_APP_PASSWORD", ""),
-        )
-        venues["site2"] = int(os.getenv("WP_SITE2_VENUE", "152"))
-
-    return WordpressMulti(sites=sites, venues=venues)
-
-
 bot: discord.Bot = discord.Bot(intents=intents)
-wordpress: WordpressMulti = _load_wordpress_sites()
+wordpress: WordpressMulti = load_sites_from_env()
 reservations: ReservationStore = ReservationStore(
     host=os.getenv("DB_HOST", "localhost"),
     port=int(os.getenv("DB_PORT", "3306")),
@@ -296,11 +267,27 @@ class ReservationModal(discord.ui.Modal):
         )
 
         description = (self.comment.value or "") + "<br>" + f'<a href="{thread_link}">Venez en discuter ici</a>'
+        start_date = f"{date_str} {self.start_time.strftime('%H:%M:%S')}"
+        end_date = f"{date_str} {self.end_time.strftime('%H:%M:%S')}"
+        logging.info(
+            "Syncing WordPress calendar event for thread %s: title=%r start=%s end=%s sites=%s",
+            thread.id,
+            self.name.value,
+            start_date,
+            end_date,
+            wordpress.site_keys,
+        )
         result = await wordpress.create_calendar_event(
             title=self.name.value or "Reservation",
-            start_date=f"{date_str}T{self.start.value}",
-            end_date=f"{date_str}T{self.end.value}",
+            start_date=start_date,
+            end_date=end_date,
             description=description,
+        )
+        logging.info(
+            "WordPress sync result for thread %s: created=%s failed=%s",
+            thread.id,
+            {key: event.id for key, event in result.events.items()},
+            list(result.failures),
         )
         for site_key, error in result.failures.items():
             logging.error(
