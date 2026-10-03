@@ -21,6 +21,8 @@ GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
 
 DATE_PARSER_SETTINGS = {"PREFER_DATES_FROM": "future"}
 MAX_RESERVATION_ADVANCE_DAYS = 14
+# Discord's limit on forum tags applied to a single thread.
+MAX_APPLIED_TAGS = 5
 
 # Matches "14", "14h", "14h30", "14:30" — anything else is rejected before it
 # ever reaches dateparser, which otherwise silently misreads bare inputs like
@@ -464,6 +466,52 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
         )
 
     await reservations.delete(thread.id)
+
+
+async def tag_autocomplete(ctx: discord.AutocompleteContext) -> list[str]:
+    thread = ctx.interaction.channel
+    if not isinstance(thread, discord.Thread) or not isinstance(thread.parent, discord.ForumChannel):
+        return []
+    return [tag.name for tag in thread.parent.available_tags if ctx.value.lower() in tag.name.lower()]
+
+
+@bot.slash_command(
+    name="tag",
+    description="Ajoute un tag à la réservation",
+    guild_ids=GUILD_IDS,
+)
+@discord.option("nom", str, description="Tag à ajouter", autocomplete=tag_autocomplete)
+async def tag(ctx: discord.ApplicationContext, nom: str) -> None:
+    thread = ctx.channel
+    if not isinstance(thread, discord.Thread) or not isinstance(thread.parent, discord.ForumChannel):
+        await ctx.response.send_message(
+            "Cette commande doit être utilisée dans un thread de réservation !", ephemeral=True
+        )
+        return
+    reservation = await reservations.get(thread.id)
+    if reservation is None:
+        await ctx.response.send_message("Aucune réservation trouvée pour ce thread !", ephemeral=True)
+        return
+    is_author = ctx.author.id == reservation.author_id
+    is_admin = isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
+    if not is_author and not is_admin:
+        await ctx.response.send_message("Vous n'êtes pas l'auteur de cette réservation !", ephemeral=True)
+        return
+    forum_tag = discord.utils.get(thread.parent.available_tags, name=nom)
+    if forum_tag is None:
+        await ctx.response.send_message(f"Tag inconnu : {nom}", ephemeral=True)
+        return
+    applied_tags = thread.applied_tags
+    if forum_tag in applied_tags:
+        await ctx.response.send_message(f"Le tag « {nom} » est déjà ajouté.", ephemeral=True)
+        return
+    if len(applied_tags) >= MAX_APPLIED_TAGS:
+        await ctx.response.send_message(
+            f"Un thread ne peut pas avoir plus de {MAX_APPLIED_TAGS} tags.", ephemeral=True
+        )
+        return
+    await thread.edit(applied_tags=[*applied_tags, forum_tag], reason=f"Tag ajouté par {ctx.author.name}.")
+    await ctx.response.send_message(f"Tag « {nom} » ajouté.", ephemeral=True)
 
 
 def main() -> None:
