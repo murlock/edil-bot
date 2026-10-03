@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 from .db import ReservationStore
 from .forms import EventTypeView, MyView
-from .wordpress import WordpressMulti, load_sites_from_env
+from .wordpress import CreateResult, WordpressMulti, load_sites_from_env
 
 logging.basicConfig(level=logging.INFO)
 load_dotenv(verbose=True)
@@ -211,26 +211,7 @@ class ReservationModal(discord.ui.Modal):
         await interaction.response.defer(ephemeral=True)
         errors = self.get_errors()
         if errors:
-            logging.error("Errors: %s", ",".join(errors))
-            # Créer un View avec un bouton pour réessayer
-            # view.add_item(retry_button)
-            params = {
-                "author": self.author,
-                "author_id": self.author_id,
-                "event_type": self.event_type,
-                "name": self.name.value,
-                "date": self.date.value,
-                "start": self.start.value,
-                "end": self.end.value,
-                "comment": self.comment.value,
-            }
-
-            error_list = "\n".join(f"- {error}" for error in errors)
-            await interaction.followup.send(
-                f"Données invalides :\n{error_list}\nVeuillez cliquer pour corriger.",
-                view=MyView(params, modal=ReservationModal),
-                ephemeral=True,
-            )
+            await _send_validation_errors(interaction, errors, self)
             return
 
         assert self.parsed_date is not None
@@ -246,12 +227,8 @@ class ReservationModal(discord.ui.Modal):
             ephemeral=True,
         )
 
-        forum = get_channel()
+        forum = _resolve_forum()
         if forum is None:
-            logging.error("Channel not found.")
-            return
-        if not forum.permissions_for(forum.guild.me).create_public_threads:
-            logging.error("Bot lacks the 'Create Public Threads' permission in this forum channel.")
             return
 
         content = f"Reservation details:\nType: {self.event_type}\nName: {self.name.value}\nDate: {date_str}"
@@ -303,67 +280,115 @@ class ReservationModal(discord.ui.Modal):
             {key: event.id for key, event in result.events.items()},
             list(result.failures),
         )
-        for site_key, error in result.failures.items():
-            logging.error(
-                "Failed to create WordPress calendar event on %s for thread %s.",
-                site_key,
-                thread.id,
-                exc_info=error,
-            )
-        if result.failures:
-            failed_sites = ", ".join(sorted(result.failures))
-            if result.events:
-                await thread.send(
-                    f"⚠️ La synchronisation avec le calendrier WordPress a échoué pour : {failed_sites}. "
-                    "Un administrateur devra créer l'évènement manuellement sur ce(s) site(s)."
-                )
-                await interaction.followup.send(
-                    f"⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier "
-                    f"WordPress pour : {failed_sites}. Un administrateur a été notifié dans le thread.",
-                    ephemeral=True,
-                )
-            else:
-                await thread.send(
-                    "⚠️ La réservation a bien été enregistrée ici, mais la synchronisation avec le calendrier "
-                    "WordPress a échoué. Un administrateur devra créer l'évènement manuellement."
-                )
-                await interaction.followup.send(
-                    "⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier WordPress. "
-                    "Un administrateur a été notifié dans le thread.",
-                    ephemeral=True,
-                )
+        await _report_wordpress_failures(thread, interaction, result)
+        await _save_or_rollback(thread, interaction, self, result)
 
-        try:
-            await reservations.save(
-                thread_id=thread.id,
-                author_id=self.author_id,
-                author_name=self.author,
-                event_title=self.name.value or "Reservation",
+
+async def _send_validation_errors(
+    interaction: discord.Interaction, errors: list[str], modal: ReservationModal
+) -> None:
+    logging.error("Errors: %s", ",".join(errors))
+    # Créer un View avec un bouton pour réessayer
+    # view.add_item(retry_button)
+    params = {
+        "author": modal.author,
+        "author_id": modal.author_id,
+        "event_type": modal.event_type,
+        "name": modal.name.value,
+        "date": modal.date.value,
+        "start": modal.start.value,
+        "end": modal.end.value,
+        "comment": modal.comment.value,
+    }
+
+    error_list = "\n".join(f"- {error}" for error in errors)
+    await interaction.followup.send(
+        f"Données invalides :\n{error_list}\nVeuillez cliquer pour corriger.",
+        view=MyView(params, modal=ReservationModal),
+        ephemeral=True,
+    )
+
+
+def _resolve_forum() -> discord.ForumChannel | None:
+    forum = get_channel()
+    if forum is None:
+        logging.error("Channel not found.")
+        return None
+    if not forum.permissions_for(forum.guild.me).create_public_threads:
+        logging.error("Bot lacks the 'Create Public Threads' permission in this forum channel.")
+        return None
+    return forum
+
+
+async def _report_wordpress_failures(
+    thread: discord.Thread, interaction: discord.Interaction, result: CreateResult
+) -> None:
+    for site_key, error in result.failures.items():
+        logging.error(
+            "Failed to create WordPress calendar event on %s for thread %s.",
+            site_key,
+            thread.id,
+            exc_info=error,
+        )
+    if not result.failures:
+        return
+    failed_sites = ", ".join(sorted(result.failures))
+    if result.events:
+        await thread.send(
+            f"⚠️ La synchronisation avec le calendrier WordPress a échoué pour : {failed_sites}. "
+            "Un administrateur devra créer l'évènement manuellement sur ce(s) site(s)."
+        )
+        await interaction.followup.send(
+            f"⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier "
+            f"WordPress pour : {failed_sites}. Un administrateur a été notifié dans le thread.",
+            ephemeral=True,
+        )
+    else:
+        await thread.send(
+            "⚠️ La réservation a bien été enregistrée ici, mais la synchronisation avec le calendrier "
+            "WordPress a échoué. Un administrateur devra créer l'évènement manuellement."
+        )
+        await interaction.followup.send(
+            "⚠️ Le thread a été créé mais l'évènement n'a pas pu être ajouté au calendrier WordPress. "
+            "Un administrateur a été notifié dans le thread.",
+            ephemeral=True,
+        )
+
+
+async def _save_or_rollback(
+    thread: discord.Thread, interaction: discord.Interaction, modal: ReservationModal, result: CreateResult
+) -> None:
+    try:
+        await reservations.save(
+            thread_id=thread.id,
+            author_id=modal.author_id,
+            author_name=modal.author,
+            event_title=modal.name.value or "Reservation",
+        )
+        for site_key, event in result.events.items():
+            await reservations.save_event(thread_id=thread.id, site_key=site_key, event_id=event.id)
+    except Exception:
+        logging.exception(
+            "Failed to persist reservation for thread %s; rolling back WordPress event(s) %s.",
+            thread.id,
+            {site_key: event.id for site_key, event in result.events.items()},
+        )
+        if result.events:
+            rollback = await wordpress.delete_calendar_event(
+                {site_key: event.id for site_key, event in result.events.items()}
             )
-            for site_key, event in result.events.items():
-                await reservations.save_event(thread_id=thread.id, site_key=site_key, event_id=event.id)
-        except Exception:
-            logging.exception(
-                "Failed to persist reservation for thread %s; rolling back WordPress event(s) %s.",
-                thread.id,
-                {site_key: event.id for site_key, event in result.events.items()},
-            )
-            if result.events:
-                rollback = await wordpress.delete_calendar_event(
-                    {site_key: event.id for site_key, event in result.events.items()}
+            for site_key, error in rollback.failures.items():
+                logging.error(
+                    "Failed to roll back WordPress event on %s after DB failure.", site_key, exc_info=error
                 )
-                for site_key, error in rollback.failures.items():
-                    logging.error(
-                        "Failed to roll back WordPress event on %s after DB failure.", site_key, exc_info=error
-                    )
-            await thread.send(
-                "⚠️ Une erreur est survenue lors de l'enregistrement de la réservation. "
-                "Merci de contacter un administrateur."
-            )
-            await interaction.followup.send(
-                "⚠️ La réservation n'a pas pu être enregistrée correctement. Un administrateur a été notifié.",
-                ephemeral=True,
-            )
+        await thread.send(
+            "⚠️ Une erreur est survenue lors de l'enregistrement de la réservation. "
+            "Merci de contacter un administrateur."
+        )
+        await interaction.followup.send(
+            "⚠️ La réservation n'a pas pu être enregistrée correctement. Un administrateur a été notifié.",
+            ephemeral=True,
+        )
 
 
 @bot.slash_command(
