@@ -64,7 +64,9 @@ def format_thread_name(
 ) -> str:
     weekday = FRENCH_WEEKDAYS[date.weekday()]
     month = FRENCH_MONTHS[date.month - 1]
-    return f"[{event_type}][{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
+    return (
+        f"[{event_type}][{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
+    )
 
 
 # Set up the bot with a command prefix
@@ -250,9 +252,13 @@ class ReservationModal(discord.ui.Modal):
             logging.error("Bot lacks the 'Create Public Threads' permission in this forum channel.")
             return
 
+        content = f"Reservation details:\nType: {self.event_type}\nName: {self.name.value}\nDate: {date_str}"
+        if self.comment.value:
+            content += f"\nCommentaire: {self.comment.value}"
+
         thread = await forum.create_thread(
             name=thread_name,
-            content=f"Reservation details:\nType: {self.event_type}\nName: {self.name.value}\nDate: {date_str}",
+            content=content,
             auto_archive_duration=60,
         )
         logging.info("%s %s", thread, thread.id)

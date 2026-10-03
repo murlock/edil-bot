@@ -36,10 +36,16 @@ push:
 	docker build -t registry.murlock.org/edil-bot:latest .
 	docker push registry.murlock.org/edil-bot:latest
 
-.PHONY: tests
+.PHONY: tests tests-db
 
+# Quick run: everything except the DB integration tests (no Docker needed).
 tests:
-	uv run pytest tests/
+	uv run pytest tests/ --ignore=tests/test_db.py $(ARGS)
+
+# Full run: all tests, including tests/test_db.py, which starts a throwaway MySQL 8.4
+# container through Testcontainers (requires a running Docker daemon). -rs prints skip reasons.
+tests-db:
+	uv run pytest tests/ -rs $(ARGS)
 
 # Manual WordPress event create/delete smoke test, no Discord involved.
 # e.g. `make wp-smoke ARGS="--site site1"`

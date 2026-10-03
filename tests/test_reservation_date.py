@@ -12,6 +12,7 @@ def _make_modal(date: str, start: str = "10:00", end: str = "12:00") -> Reservat
     return ReservationModal(
         author="tester",
         author_id=1,
+        event_type="Jeu Libre",
         name="Test Event",
         date=date,
         start=start,

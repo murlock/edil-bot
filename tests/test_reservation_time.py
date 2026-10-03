@@ -13,6 +13,7 @@ def _make_modal(start: str, end: str) -> ReservationModal:
     return ReservationModal(
         author="tester",
         author_id=1,
+        event_type="Jeu Libre",
         name="Test Event",
         date=target.isoformat(),
         start=start,

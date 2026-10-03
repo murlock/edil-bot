@@ -1,0 +1,27 @@
+from collections.abc import Iterator
+
+import pytest
+from testcontainers.community.mysql import MySqlContainer
+
+from tests.mysql_settings import MySQLSettings
+
+MYSQL_USER = "edil_bot"
+MYSQL_PASSWORD = "test"
+MYSQL_DATABASE = "edil_bot_test"
+
+
+@pytest.fixture(scope="session")
+def mysql_settings() -> Iterator[MySQLSettings]:
+    """Start a throwaway MySQL server in Docker for the whole test session."""
+    container = MySqlContainer("mysql:8.4", username=MYSQL_USER, password=MYSQL_PASSWORD, dbname=MYSQL_DATABASE)
+    container.start()
+    try:
+        yield MySQLSettings(
+            host=container.get_container_host_ip(),
+            port=int(container.get_exposed_port(3306)),
+            user=MYSQL_USER,
+            password=MYSQL_PASSWORD,
+            database=MYSQL_DATABASE,
+        )
+    finally:
+        container.stop()

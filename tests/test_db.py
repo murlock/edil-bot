@@ -1,29 +1,22 @@
-import os
 import random
+from collections.abc import AsyncIterator
 
 import aiomysql
 import pytest
 import pytest_asyncio
 
 from bot.db import Reservation, ReservationStore
+from tests.mysql_settings import MySQLSettings
 
 
-def _store_kwargs() -> dict:
-    """Keyword args matching ReservationStore's constructor (uses `database`)."""
-    return {
-        "host": os.getenv("DB_TEST_HOST", "127.0.0.1"),
-        "port": int(os.getenv("DB_TEST_PORT", "3306")),
-        "user": os.getenv("DB_TEST_USER", "root"),
-        "password": os.getenv("DB_TEST_PASSWORD", ""),
-        "database": os.getenv("DB_TEST_NAME", "edil_bot_test"),
-    }
-
-
-def _raw_connect_kwargs() -> dict:
-    """Keyword args matching aiomysql.connect()'s signature (uses `db`, not `database`)."""
-    kwargs = _store_kwargs()
-    kwargs["db"] = kwargs.pop("database")
-    return kwargs
+def _make_store(settings: MySQLSettings) -> ReservationStore:
+    return ReservationStore(
+        host=settings.host,
+        port=settings.port,
+        user=settings.user,
+        password=settings.password,
+        database=settings.database,
+    )
 
 
 def _random_thread_id() -> int:
@@ -33,12 +26,9 @@ def _random_thread_id() -> int:
 
 
 @pytest_asyncio.fixture
-async def store():
-    reservation_store = ReservationStore(**_store_kwargs())
-    try:
-        await reservation_store.connect()
-    except (OSError, aiomysql.Error) as exc:
-        pytest.skip(f"No MySQL server reachable for the integration tests ({exc}).")
+async def store(mysql_settings: MySQLSettings) -> AsyncIterator[ReservationStore]:
+    reservation_store = _make_store(mysql_settings)
+    await reservation_store.connect()
     yield reservation_store
     await reservation_store.close()
 
@@ -148,21 +138,24 @@ async def test_connect_is_idempotent(store: ReservationStore) -> None:
 
 
 @pytest.mark.asyncio
-async def test_use_before_connect_raises() -> None:
-    reservation_store = ReservationStore(**_store_kwargs())
+async def test_use_before_connect_raises(mysql_settings: MySQLSettings) -> None:
+    reservation_store = _make_store(mysql_settings)
     with pytest.raises(RuntimeError):
         await reservation_store.get(_random_thread_id())
 
 
 @pytest.mark.asyncio
-async def test_migration_backfills_columns_on_older_table() -> None:
+async def test_migration_backfills_columns_on_older_table(mysql_settings: MySQLSettings) -> None:
     """A `reservations` table created before author_name/event_title existed should get
     those columns added transparently the next time the bot connects, instead of erroring."""
-    try:
-        # pylint: disable-next=unexpected-keyword-arg
-        conn = await aiomysql.connect(**_raw_connect_kwargs(), autocommit=True)  # type: ignore[arg-type]
-    except (OSError, aiomysql.Error) as exc:
-        pytest.skip(f"No MySQL server reachable for the integration tests ({exc}).")
+    conn = await aiomysql.connect(
+        host=mysql_settings.host,
+        port=mysql_settings.port,
+        user=mysql_settings.user,
+        password=mysql_settings.password,
+        db=mysql_settings.database,
+        autocommit=True,
+    )
 
     thread_id = _random_thread_id()
     async with conn.cursor() as cur:
@@ -184,7 +177,7 @@ async def test_migration_backfills_columns_on_older_table() -> None:
         )
     conn.close()
 
-    migrated_store = ReservationStore(**_store_kwargs())
+    migrated_store = _make_store(mysql_settings)
     await migrated_store.connect()
     try:
         reservation = await migrated_store.get(thread_id)
