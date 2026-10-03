@@ -8,7 +8,7 @@ import discord
 from dotenv import load_dotenv
 
 from .db import ReservationStore
-from .forms import MyView
+from .forms import EventTypeView, MyView
 from .wordpress import WordpressMulti, load_sites_from_env
 
 logging.basicConfig(level=logging.INFO)
@@ -59,10 +59,12 @@ def format_time(time: datetime.time) -> str:
     return f"{time.hour}h{time.minute:02d}"
 
 
-def format_thread_name(date: datetime.date, start: datetime.time, end: datetime.time, author: str) -> str:
+def format_thread_name(
+    date: datetime.date, start: datetime.time, end: datetime.time, author: str, event_type: str
+) -> str:
     weekday = FRENCH_WEEKDAYS[date.weekday()]
     month = FRENCH_MONTHS[date.month - 1]
-    return f"[{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
+    return f"[{event_type}][{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
 
 
 # Set up the bot with a command prefix
@@ -122,10 +124,11 @@ def get_channel() -> discord.ForumChannel | None:
 
 
 class ReservationModal(discord.ui.Modal):
-    def __init__(self, author: str, author_id: int, **kwargs: str | None) -> None:
+    def __init__(self, author: str, author_id: int, event_type: str, **kwargs: str | None) -> None:
         super().__init__(title="Reservation à l'EDIL")
         self.author = author
         self.author_id = author_id
+        self.event_type = event_type
         self.name = discord.ui.InputText(
             label="Titre de l'évènement", placeholder="Titre", value=kwargs.get("name")
         )
@@ -210,6 +213,7 @@ class ReservationModal(discord.ui.Modal):
             params = {
                 "author": self.author,
                 "author_id": self.author_id,
+                "event_type": self.event_type,
                 "name": self.name.value,
                 "date": self.date.value,
                 "start": self.start.value,
@@ -229,7 +233,9 @@ class ReservationModal(discord.ui.Modal):
         assert self.start_time is not None
         assert self.end_time is not None
         date_str = self.parsed_date.isoformat()
-        thread_name = format_thread_name(self.parsed_date, self.start_time, self.end_time, self.author)
+        thread_name = format_thread_name(
+            self.parsed_date, self.start_time, self.end_time, self.author, self.event_type
+        )
 
         await interaction.followup.send(
             f"Reservation confirmed for {self.name.value} on {date_str}!",
@@ -246,7 +252,7 @@ class ReservationModal(discord.ui.Modal):
 
         thread = await forum.create_thread(
             name=thread_name,
-            content=f"Reservation details:\nName: {self.name.value}\nDate: {date_str}",
+            content=f"Reservation details:\nType: {self.event_type}\nName: {self.name.value}\nDate: {date_str}",
             auto_archive_duration=60,
         )
         logging.info("%s %s", thread, thread.id)
@@ -278,7 +284,7 @@ class ReservationModal(discord.ui.Modal):
             wordpress.site_keys,
         )
         result = await wordpress.create_calendar_event(
-            title=self.name.value or "Reservation",
+            title=f"[{self.event_type}] {self.name.value or 'Reservation'}",
             start_date=start_date,
             end_date=end_date,
             description=description,
@@ -353,20 +359,22 @@ class ReservationModal(discord.ui.Modal):
 
 
 @bot.slash_command(
-    name="reservation",
-    description="Reserve un créneau à l'EDIL",
+    name="ouverture",
+    description="Ajoute une ouverture de l'EDIL",
     guild_ids=GUILD_IDS,  # Specify the guild  (aka Server ID) ID for testing
 )
 async def reserve(
     ctx: discord.ApplicationContext,
 ) -> None:
-    modal: ReservationModal = ReservationModal(author=ctx.author.name, author_id=ctx.author.id)
-    await ctx.send_modal(modal)
+    view = EventTypeView(author=ctx.author.name, author_id=ctx.author.id, modal_cls=ReservationModal)
+    await ctx.response.send_message(
+        "Quel type d'évènement souhaitez-vous réserver ?", view=view, ephemeral=True
+    )
 
 
 @bot.slash_command(
     name="annulation",
-    description="Annulation de la réservation",
+    description="Annulation de l'ouverture",
     guild_ids=GUILD_IDS,
 )
 async def cancel(ctx: discord.ApplicationContext) -> None:

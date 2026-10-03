@@ -1,5 +1,30 @@
 import discord
 
+EVENT_TYPES = ["Jeu Libre", "Jeu Organisé", "Tournoi"]
+
+
+class EventTypeSelect(discord.ui.Select):
+    def __init__(self, author: str, author_id: int, modal_cls):
+        options = [discord.SelectOption(label=event_type) for event_type in EVENT_TYPES]
+        super().__init__(placeholder="Type d'évènement", options=options)
+        self.author = author
+        self.author_id = author_id
+        self.modal_cls = modal_cls
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        new_modal = self.modal_cls(
+            author=self.author,
+            author_id=self.author_id,
+            event_type=self.values[0],
+        )
+        await interaction.response.send_modal(new_modal)
+
+
+class EventTypeView(discord.ui.View):
+    def __init__(self, author: str, author_id: int, modal_cls):
+        super().__init__()
+        self.add_item(EventTypeSelect(author, author_id, modal_cls))
+
 
 class MyView(discord.ui.View):
     def __init__(self, params, modal):
@@ -14,6 +39,7 @@ class MyView(discord.ui.View):
         new_modal = self.modal(
             author=self.params["author"],
             author_id=self.params["author_id"],
+            event_type=self.params["event_type"],
             name=self.params["name"],
             date=self.params["date"],
             start=self.params["start"],
