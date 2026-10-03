@@ -61,5 +61,9 @@ dev = [
 ]
 
 [tool.pylint]
-disable = "C0114,C0115,C0116"
+disable = [
+    "missing-module-docstring",
+    "missing-class-docstring",
+    "missing-function-docstring",
+]
 max-line-length = 224 # because ruff doesn't format all

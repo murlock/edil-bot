@@ -1,9 +1,13 @@
+import os
 from collections.abc import Iterator
 
 import pytest
 from testcontainers.community.mysql import MySqlContainer
 
 from tests.mysql_settings import MySQLSettings
+
+# bot.main reads DISCORD_TOKEN at import time, so it must be set before any test module imports it.
+os.environ.setdefault("DISCORD_TOKEN", "test-token")
 
 MYSQL_USER = "edil_bot"
 MYSQL_PASSWORD = "test"

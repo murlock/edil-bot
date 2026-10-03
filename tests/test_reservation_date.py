@@ -1,24 +1,13 @@
 import datetime
-import os
 
 import pytest
 
-os.environ.setdefault("DISCORD_TOKEN", "test-token")
-
-from bot.main import MAX_RESERVATION_ADVANCE_DAYS, ReservationModal  # noqa: E402
+from bot.main import MAX_RESERVATION_ADVANCE_DAYS, ReservationModal
+from tests.factories import make_reservation_modal
 
 
 def _make_modal(date: str, start: str = "10:00", end: str = "12:00") -> ReservationModal:
-    return ReservationModal(
-        author="tester",
-        author_id=1,
-        event_type="Jeu Libre",
-        name="Test Event",
-        date=date,
-        start=start,
-        end=end,
-        comment="",
-    )
+    return make_reservation_modal(date=date, start=start, end=end)
 
 
 @pytest.mark.asyncio
@@ -28,7 +17,7 @@ async def test_valid_iso_date_is_accepted() -> None:
 
     errors = modal.get_errors()
 
-    assert errors == []
+    assert not errors
     assert modal.parsed_date == target
 
 
@@ -38,7 +27,7 @@ async def test_natural_language_french_date_is_parsed() -> None:
 
     errors = modal.get_errors()
 
-    assert errors == []
+    assert not errors
     assert modal.parsed_date == datetime.date.today() + datetime.timedelta(days=1)
 
 
@@ -48,7 +37,7 @@ async def test_today_is_accepted() -> None:
 
     errors = modal.get_errors()
 
-    assert errors == []
+    assert not errors
     assert modal.parsed_date == datetime.date.today()
 
 
@@ -70,7 +59,7 @@ async def test_date_at_max_advance_boundary_is_accepted() -> None:
 
     errors = modal.get_errors()
 
-    assert errors == []
+    assert not errors
     assert modal.parsed_date == boundary
 
 

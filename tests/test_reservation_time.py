@@ -1,25 +1,14 @@
 import datetime
-import os
 
 import pytest
 
-os.environ.setdefault("DISCORD_TOKEN", "test-token")
-
-from bot.main import ReservationModal, parse_time_input  # noqa: E402
+from bot.main import ReservationModal, parse_time_input
+from tests.factories import make_reservation_modal
 
 
 def _make_modal(start: str, end: str) -> ReservationModal:
     target = datetime.date.today() + datetime.timedelta(days=5)
-    return ReservationModal(
-        author="tester",
-        author_id=1,
-        event_type="Jeu Libre",
-        name="Test Event",
-        date=target.isoformat(),
-        start=start,
-        end=end,
-        comment="",
-    )
+    return make_reservation_modal(date=target.isoformat(), start=start, end=end)
 
 
 @pytest.mark.parametrize(
@@ -49,7 +38,7 @@ async def test_modal_accepts_hour_only_time_format() -> None:
 
     errors = modal.get_errors()
 
-    assert errors == []
+    assert not errors
     assert modal.start_time == datetime.time(14, 0)
     assert modal.end_time == datetime.time(16, 0)
 

@@ -40,6 +40,7 @@ Code must work on Python 3.12+ (project `requires-python = ">=3.12"`).
 * Fix mypy errors on lines you modified. Pre-existing errors elsewhere: report them with file and line, do not fix them as part of the task.
 * If an edited file is in `[tool.mypy].exclude` and now type-checks cleanly, remove it from the exclusion list.
 * Run `uv run pylint` on edited files. Fix new warnings on modified lines; report the rest.
+* Whenever you update code, run the tests AND pylint before reporting the work as done. Run `uv run pytest` for the affected test files and `uv run pylint` on the edited files.
 
 ## Dates and HTTP
 

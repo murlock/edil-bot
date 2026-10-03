@@ -25,8 +25,8 @@ def _random_thread_id() -> int:
     return random.randint(10**15, 2**63 - 1)
 
 
-@pytest_asyncio.fixture
-async def store(mysql_settings: MySQLSettings) -> AsyncIterator[ReservationStore]:
+@pytest_asyncio.fixture(name="store")
+async def store_fixture(mysql_settings: MySQLSettings) -> AsyncIterator[ReservationStore]:
     reservation_store = _make_store(mysql_settings)
     await reservation_store.connect()
     yield reservation_store
