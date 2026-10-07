@@ -20,7 +20,8 @@ EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
 GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
 
 DATE_PARSER_SETTINGS = {"PREFER_DATES_FROM": "future"}
-MAX_RESERVATION_ADVANCE_DAYS = 90
+#MAX_RESERVATION_ADVANCE_DAYS = 90
+MAX_RESERVATION_ADVANCE_DAYS = 0
 # Discord's limit on forum tags applied to a single thread.
 MAX_APPLIED_TAGS = 5
 
@@ -159,6 +160,7 @@ class ReservationModal(discord.ui.Modal):
         self.end_time: datetime.time | None = None
         self.comment = discord.ui.InputText(
             label="Commentaire",
+            placeholder="Le thème, nombre de tables, ...",
             value=kwargs.get("comment"),
             style=discord.InputTextStyle.multiline,
         )
@@ -181,7 +183,7 @@ class ReservationModal(discord.ui.Modal):
                 today = datetime.date.today()
                 if reservation_date < today:
                     errors.append("La date doit être dans le futur.")
-                elif (reservation_date - today).days > MAX_RESERVATION_ADVANCE_DAYS:
+                elif MAX_RESERVATION_ADVANCE_DAYS> 0 and (reservation_date - today).days > MAX_RESERVATION_ADVANCE_DAYS:
                     errors.append(f"La date doit être dans les {MAX_RESERVATION_ADVANCE_DAYS} prochains jours.")
                 else:
                     self.parsed_date = reservation_date
@@ -401,7 +403,7 @@ async def reserve(
 ) -> None:
     view = EventTypeView(author=ctx.author.name, author_id=ctx.author.id, modal_cls=ReservationModal)
     await ctx.response.send_message(
-        "Quel type d'évènement souhaitez-vous réserver ?", view=view, ephemeral=True
+        "Quel type d'évènement souhaitez-vous annoncer ?", view=view, ephemeral=True
     )
 
 
@@ -529,6 +531,7 @@ async def tag(ctx: discord.ApplicationContext, nom: str) -> None:
     applied_tags = thread.applied_tags
     if forum_tag in applied_tags:
         await ctx.response.send_message(f"Le tag « {nom} » est déjà ajouté.", ephemeral=True)
+        # TODO on doit enlever le tag
         return
     if len(applied_tags) >= MAX_APPLIED_TAGS:
         await ctx.response.send_message(
