@@ -20,7 +20,7 @@ EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
 GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
 
 DATE_PARSER_SETTINGS = {"PREFER_DATES_FROM": "future"}
-MAX_RESERVATION_ADVANCE_DAYS = 14
+MAX_RESERVATION_ADVANCE_DAYS = 90
 # Discord's limit on forum tags applied to a single thread.
 MAX_APPLIED_TAGS = 5
 
