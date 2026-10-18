@@ -17,7 +17,8 @@ pylint:
 
 run:
 	docker compose build
-	docker compose up --force-recreate
+	docker compose up --force-recreate -d
+	docker compose logs -f
 
 clean:
 	rm -rf $(VENV_DIR)
