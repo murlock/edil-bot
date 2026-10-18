@@ -1,3 +1,4 @@
+import datetime
 import random
 from collections.abc import AsyncIterator
 
@@ -17,6 +18,12 @@ def _make_store(settings: MySQLSettings) -> ReservationStore:
         password=settings.password,
         database=settings.database,
     )
+
+
+SAMPLE_DATE = datetime.date(2030, 1, 1)
+SAMPLE_START = datetime.time(10, 0)
+SAMPLE_END = datetime.time(12, 0)
+SAMPLE_TYPE = "Jeu Libre"
 
 
 def _random_thread_id() -> int:
@@ -46,10 +53,22 @@ async def test_save_and_get_roundtrip(store: ReservationStore) -> None:
         author_id=123456,
         author_name="Alice",
         event_title="Anniversaire",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="Un commentaire",
     )
     try:
         assert await store.get(thread_id) == Reservation(
-            author_id=123456, author_name="Alice", event_title="Anniversaire"
+            author_id=123456,
+            author_name="Alice",
+            event_title="Anniversaire",
+            event_type=SAMPLE_TYPE,
+            event_date=SAMPLE_DATE,
+            start_time=SAMPLE_START,
+            end_time=SAMPLE_END,
+            comment="Un commentaire",
         )
     finally:
         await store.delete(thread_id)
@@ -61,10 +80,27 @@ async def test_get_events_empty_when_wordpress_sync_failed(store: ReservationSto
     creation time; the reservation must still be persisted and retrievable so
     `/annulation` keeps working."""
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, author_id=123456, author_name="Alice", event_title="Anniversaire")
+    await store.save(
+        thread_id=thread_id,
+        author_id=123456,
+        author_name="Alice",
+        event_title="Anniversaire",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="",
+    )
     try:
         assert await store.get(thread_id) == Reservation(
-            author_id=123456, author_name="Alice", event_title="Anniversaire"
+            author_id=123456,
+            author_name="Alice",
+            event_title="Anniversaire",
+            event_type=SAMPLE_TYPE,
+            event_date=SAMPLE_DATE,
+            start_time=SAMPLE_START,
+            end_time=SAMPLE_END,
+            comment="",
         )
         assert await store.get_events(thread_id) == {}
     finally:
@@ -74,9 +110,29 @@ async def test_get_events_empty_when_wordpress_sync_failed(store: ReservationSto
 @pytest.mark.asyncio
 async def test_save_upserts_existing_thread(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion")
+    await store.save(
+        thread_id=thread_id,
+        author_id=2,
+        author_name="Bob",
+        event_title="Reunion",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="",
+    )
     try:
-        await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion (updated)")
+        await store.save(
+            thread_id=thread_id,
+            author_id=2,
+            author_name="Bob",
+            event_title="Reunion (updated)",
+            event_type=SAMPLE_TYPE,
+            event_date=SAMPLE_DATE,
+            start_time=SAMPLE_START,
+            end_time=SAMPLE_END,
+            comment="",
+        )
         reservation = await store.get(thread_id)
         assert reservation is not None
         assert reservation.event_title == "Reunion (updated)"
@@ -87,7 +143,17 @@ async def test_save_upserts_existing_thread(store: ReservationStore) -> None:
 @pytest.mark.asyncio
 async def test_save_and_get_events_roundtrip(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion")
+    await store.save(
+        thread_id=thread_id,
+        author_id=2,
+        author_name="Bob",
+        event_title="Reunion",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="",
+    )
     try:
         await store.save_event(thread_id=thread_id, site_key="site1", event_id=42)
         await store.save_event(thread_id=thread_id, site_key="site2", event_id=99)
@@ -99,7 +165,17 @@ async def test_save_and_get_events_roundtrip(store: ReservationStore) -> None:
 @pytest.mark.asyncio
 async def test_save_event_upserts_existing_site(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, author_id=2, author_name="Bob", event_title="Reunion")
+    await store.save(
+        thread_id=thread_id,
+        author_id=2,
+        author_name="Bob",
+        event_title="Reunion",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="",
+    )
     try:
         await store.save_event(thread_id=thread_id, site_key="site1", event_id=1)
         await store.save_event(thread_id=thread_id, site_key="site1", event_id=2)
@@ -111,7 +187,17 @@ async def test_save_event_upserts_existing_site(store: ReservationStore) -> None
 @pytest.mark.asyncio
 async def test_delete_removes_reservation_and_events(store: ReservationStore) -> None:
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, author_id=2, author_name="Carl", event_title="Test")
+    await store.save(
+        thread_id=thread_id,
+        author_id=2,
+        author_name="Carl",
+        event_title="Test",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="",
+    )
     await store.save_event(thread_id=thread_id, site_key="site1", event_id=1)
     await store.delete(thread_id)
     assert await store.get(thread_id) is None
@@ -130,7 +216,17 @@ async def test_connect_is_idempotent(store: ReservationStore) -> None:
     # not raise or lose the existing pool/schema.
     await store.connect()
     thread_id = _random_thread_id()
-    await store.save(thread_id=thread_id, author_id=2, author_name="Dana", event_title="Test")
+    await store.save(
+        thread_id=thread_id,
+        author_id=2,
+        author_name="Dana",
+        event_title="Test",
+        event_type=SAMPLE_TYPE,
+        event_date=SAMPLE_DATE,
+        start_time=SAMPLE_START,
+        end_time=SAMPLE_END,
+        comment="",
+    )
     try:
         assert await store.get(thread_id) is not None
     finally:
@@ -185,6 +281,11 @@ async def test_migration_backfills_columns_on_older_table(mysql_settings: MySQLS
         assert reservation.author_id == 2
         assert reservation.author_name == ""
         assert reservation.event_title == ""
+        assert reservation.event_type == ""
+        assert reservation.event_date is None
+        assert reservation.start_time is None
+        assert reservation.end_time is None
+        assert reservation.comment == ""
 
         # The pre-multi-site event_id column must have been backfilled into wp_events
         # under site_key='site1' and dropped from reservations.
@@ -192,7 +293,17 @@ async def test_migration_backfills_columns_on_older_table(mysql_settings: MySQLS
 
         # A reservation can be saved with no WordPress event at all (sync failure).
         other_thread_id = _random_thread_id()
-        await migrated_store.save(thread_id=other_thread_id, author_id=3, author_name="Eve", event_title="Test")
+        await migrated_store.save(
+            thread_id=other_thread_id,
+            author_id=3,
+            author_name="Eve",
+            event_title="Test",
+            event_type=SAMPLE_TYPE,
+            event_date=SAMPLE_DATE,
+            start_time=SAMPLE_START,
+            end_time=SAMPLE_END,
+            comment="",
+        )
         other_reservation = await migrated_store.get(other_thread_id)
         assert other_reservation is not None
         assert await migrated_store.get_events(other_thread_id) == {}

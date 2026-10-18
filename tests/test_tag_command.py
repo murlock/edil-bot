@@ -54,7 +54,16 @@ def reservation_store(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Replace the DB-backed store with a mock that returns a reservation owned by AUTHOR_ID."""
     store = MagicMock()
     store.get = AsyncMock(
-        return_value=Reservation(author_id=AUTHOR_ID, author_name="tester", event_title="Test")
+        return_value=Reservation(
+            author_id=AUTHOR_ID,
+            author_name="tester",
+            event_title="Test",
+            event_type="Jeu Libre",
+            event_date=None,
+            start_time=None,
+            end_time=None,
+            comment="",
+        )
     )
     monkeypatch.setattr(main, "reservations", store)
     return store

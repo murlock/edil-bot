@@ -1,0 +1,247 @@
+import datetime
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+import pytest
+
+from bot import main
+from bot.db import Reservation
+from bot.wordpress import EventCalendar, UpdateResult
+
+AUTHOR_ID = 111
+OTHER_ID = 222
+
+
+def _make_reservation(**overrides: object) -> Reservation:
+    defaults: dict[str, object] = {
+        "author_id": AUTHOR_ID,
+        "author_name": "tester",
+        "event_title": "Test Event",
+        "event_type": "Jeu Libre",
+        "event_date": datetime.date.today() + datetime.timedelta(days=5),
+        "start_time": datetime.time(10, 0),
+        "end_time": datetime.time(12, 0),
+        "comment": "Ancien commentaire",
+    }
+    defaults.update(overrides)
+    return Reservation(**defaults)  # type: ignore[arg-type]
+
+
+def _make_thread() -> MagicMock:
+    thread = MagicMock(spec=discord.Thread)
+    thread.id = 42
+    thread.jump_url = "https://discord.test/channels/1/42"
+    thread.edit = AsyncMock()
+    thread.send = AsyncMock()
+    return thread
+
+
+def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID, admin: bool = False) -> MagicMock:
+    ctx = MagicMock(spec=discord.ApplicationContext)
+    ctx.channel = thread
+    ctx.author = MagicMock(spec=discord.Member)
+    ctx.author.id = author_id
+    ctx.author.name = "tester"
+    ctx.author.guild_permissions.manage_threads = admin
+    ctx.response.send_message = AsyncMock()
+    ctx.response.send_modal = AsyncMock()
+    return ctx
+
+
+def _sent_text(ctx: MagicMock) -> str:
+    ctx.response.send_message.assert_awaited_once()
+    return str(ctx.response.send_message.await_args.args[0])
+
+
+@pytest.fixture(autouse=True)
+def reservation_store(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    store = MagicMock()
+    store.get = AsyncMock(return_value=_make_reservation())
+    store.get_events = AsyncMock(return_value={})
+    store.save = AsyncMock()
+    monkeypatch.setattr(main, "reservations", store)
+    return store
+
+
+@pytest.fixture(autouse=True)
+def wordpress(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    wp = MagicMock()
+    wp.update_calendar_event = AsyncMock(return_value=UpdateResult(events={}, failures={}))
+    monkeypatch.setattr(main, "wordpress", wp)
+    return wp
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_channel_that_is_not_a_thread() -> None:
+    ctx = _make_ctx(MagicMock(spec=discord.TextChannel))
+
+    await main.edit.callback(ctx)
+
+    assert "doit être utilisée" in _sent_text(ctx)
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_thread_without_reservation(reservation_store: MagicMock) -> None:  # pylint: disable=redefined-outer-name
+    reservation_store.get.return_value = None
+    ctx = _make_ctx(_make_thread())
+
+    await main.edit.callback(ctx)
+
+    assert "Aucune réservation" in _sent_text(ctx)
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_non_author_non_admin() -> None:
+    ctx = _make_ctx(_make_thread(), author_id=OTHER_ID)
+
+    await main.edit.callback(ctx)
+
+    assert "n'êtes pas l'auteur" in _sent_text(ctx)
+
+
+@pytest.mark.asyncio
+async def test_author_can_open_edit_modal() -> None:
+    ctx = _make_ctx(_make_thread())
+
+    await main.edit.callback(ctx)
+
+    ctx.response.send_modal.assert_awaited_once()
+    modal = ctx.response.send_modal.await_args.args[0]
+    assert isinstance(modal, main.EditModal)
+    assert modal.name.value == "Test Event"
+    assert modal.comment.value == "Ancien commentaire"
+
+
+@pytest.mark.asyncio
+async def test_admin_can_open_edit_modal_for_someone_elses_reservation() -> None:
+    ctx = _make_ctx(_make_thread(), author_id=OTHER_ID, admin=True)
+
+    await main.edit.callback(ctx)
+
+    ctx.response.send_modal.assert_awaited_once()
+
+
+def _make_edit_modal(thread_id: int = 42, **field_overrides: str) -> main.EditModal:
+    target = datetime.date.today() + datetime.timedelta(days=5)
+    fields = {
+        "name": "Nouveau titre",
+        "date": target.isoformat(),
+        "start": "10:00",
+        "end": "12:00",
+        "comment": "Nouveau commentaire",
+    }
+    fields.update(field_overrides)
+    return main.EditModal(
+        thread_id=thread_id,
+        author="tester",
+        author_id=AUTHOR_ID,
+        event_type="Jeu Libre",
+        **fields,
+    )
+
+
+@pytest.fixture(name="interaction")
+def interaction_fixture() -> MagicMock:
+    interaction = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_rejects_invalid_input(interaction: MagicMock) -> None:
+    modal = _make_edit_modal(date="n'importe quoi")
+
+    await modal.callback(interaction)
+
+    assert "Données invalides" in interaction.followup.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_accepts_a_reservation_that_already_started(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    """Editing (e.g. extending the end time of) an ongoing or overnight reservation must
+    not be rejected just because its date is today or already in the past."""
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+    yesterday = datetime.date.today() - datetime.timedelta(days=1)
+    modal = _make_edit_modal(date=yesterday.isoformat(), end="23:30")
+
+    await modal.callback(interaction)
+
+    interaction.followup.send.assert_awaited_once_with("Réservation mise à jour.", ephemeral=True)
+    reservation_store.save.assert_awaited_once()
+    assert reservation_store.save.await_args.kwargs["event_date"] == yesterday
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_renames_thread_and_saves(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+    modal = _make_edit_modal()
+
+    await modal.callback(interaction)
+
+    thread.edit.assert_awaited_once()
+    assert thread.edit.await_args.kwargs["name"].startswith("[Jeu Libre]")
+    reservation_store.save.assert_awaited_once()
+    assert reservation_store.save.await_args.kwargs["event_title"] == "Nouveau titre"
+    assert reservation_store.save.await_args.kwargs["comment"] == "Nouveau commentaire"
+    thread.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_updates_existing_wordpress_events(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+    wordpress: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+    reservation_store.get_events.return_value = {"site1": 7}
+    modal = _make_edit_modal()
+
+    await modal.callback(interaction)
+
+    wordpress.update_calendar_event.assert_awaited_once()
+    assert wordpress.update_calendar_event.await_args.kwargs["events"] == {"site1": 7}
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_reports_wordpress_update_failure(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+    wordpress: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+    reservation_store.get_events.return_value = {"site1": 7}
+    wordpress.update_calendar_event.return_value = UpdateResult(
+        events={}, failures={"site1": RuntimeError("boom")}
+    )
+    modal = _make_edit_modal()
+
+    await modal.callback(interaction)
+
+    assert "pour : site1" in thread.send.await_args_list[-1].args[0]
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_handles_missing_thread(interaction: MagicMock) -> None:
+    interaction.client.get_channel.return_value = None
+    modal = _make_edit_modal()
+
+    await modal.callback(interaction)
+
+    assert "introuvable" in interaction.followup.send.await_args.args[0]
+
+
+def test_event_calendar_import_is_used_for_update_result() -> None:
+    # Guard against the wordpress.UpdateResult shape drifting silently.
+    result = UpdateResult(events={"site1": EventCalendar(id=1, url="https://example/1")}, failures={})
+    assert result.events["site1"].id == 1

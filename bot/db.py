@@ -1,3 +1,4 @@
+import datetime
 import logging
 from dataclasses import dataclass
 
@@ -6,11 +7,26 @@ import aiomysql
 logging.basicConfig(level=logging.INFO)
 
 
+def _to_time(value: datetime.timedelta | datetime.time | None) -> datetime.time | None:
+    """aiomysql reads TIME columns back as `timedelta`, not `time`; normalize it."""
+    if value is None or isinstance(value, datetime.time):
+        return value
+    total_seconds = int(value.total_seconds())
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return datetime.time(hour=hours, minute=minutes, second=seconds)
+
+
 @dataclass
 class Reservation:
     author_id: int
     author_name: str
     event_title: str
+    event_type: str
+    event_date: datetime.date | None
+    start_time: datetime.time | None
+    end_time: datetime.time | None
+    comment: str
 
 
 class ReservationStore:
@@ -76,11 +92,22 @@ class ReservationStore:
                     (self._database,),
                 )
                 existing_columns = {row[0] for row in await cur.fetchall()}
-                for column in ("author_name", "event_title"):
+                for column in ("author_name", "event_title", "event_type"):
                     if column not in existing_columns:
                         await cur.execute(
                             f"ALTER TABLE reservations ADD COLUMN {column} VARCHAR(255) NOT NULL DEFAULT ''"
                         )
+                if "comment" not in existing_columns:
+                    # MySQL rejects a literal DEFAULT on TEXT columns; a parenthesized
+                    # expression default is the documented workaround (8.0.13+).
+                    await cur.execute("ALTER TABLE reservations ADD COLUMN comment TEXT NOT NULL DEFAULT ('')")
+                for column, column_type in (
+                    ("event_date", "DATE"),
+                    ("start_time", "TIME"),
+                    ("end_time", "TIME"),
+                ):
+                    if column not in existing_columns:
+                        await cur.execute(f"ALTER TABLE reservations ADD COLUMN {column} {column_type} NULL")
 
                 await cur.execute(
                     """
@@ -111,20 +138,49 @@ class ReservationStore:
             raise RuntimeError("ReservationStore.connect() must be awaited before use.")
         return self._pool
 
-    async def save(self, thread_id: int, author_id: int, author_name: str, event_title: str) -> None:
+    async def save(
+        self,
+        thread_id: int,
+        author_id: int,
+        author_name: str,
+        event_title: str,
+        event_type: str,
+        event_date: datetime.date | None,
+        start_time: datetime.time | None,
+        end_time: datetime.time | None,
+        comment: str,
+    ) -> None:
         pool = self._require_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
-                    INSERT INTO reservations (thread_id, author_id, author_name, event_title)
-                    VALUES (%s, %s, %s, %s) AS new
+                    INSERT INTO reservations (
+                        thread_id, author_id, author_name, event_title, event_type,
+                        event_date, start_time, end_time, comment
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) AS new
                     ON DUPLICATE KEY UPDATE
                         author_id = new.author_id,
                         author_name = new.author_name,
-                        event_title = new.event_title
+                        event_title = new.event_title,
+                        event_type = new.event_type,
+                        event_date = new.event_date,
+                        start_time = new.start_time,
+                        end_time = new.end_time,
+                        comment = new.comment
                     """,
-                    (thread_id, author_id, author_name, event_title),
+                    (
+                        thread_id,
+                        author_id,
+                        author_name,
+                        event_title,
+                        event_type,
+                        event_date,
+                        start_time,
+                        end_time,
+                        comment,
+                    ),
                 )
 
     async def get(self, thread_id: int) -> Reservation | None:
@@ -132,13 +188,25 @@ class ReservationStore:
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT author_id, author_name, event_title FROM reservations WHERE thread_id = %s",
+                    """
+                    SELECT author_id, author_name, event_title, event_type, event_date, start_time, end_time, comment
+                    FROM reservations WHERE thread_id = %s
+                    """,
                     (thread_id,),
                 )
                 row = await cur.fetchone()
                 if row is None:
                     return None
-                return Reservation(author_id=row[0], author_name=row[1], event_title=row[2])
+                return Reservation(
+                    author_id=row[0],
+                    author_name=row[1],
+                    event_title=row[2],
+                    event_type=row[3],
+                    event_date=row[4],
+                    start_time=_to_time(row[5]),
+                    end_time=_to_time(row[6]),
+                    comment=row[7],
+                )
 
     async def delete(self, thread_id: int) -> None:
         pool = self._require_pool()

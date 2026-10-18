@@ -96,6 +96,45 @@ class Wordpress:
                 )
                 raise BotException(f"Failed to create event: {response.status} {body}")
 
+    async def update_calendar_event(
+        self,
+        event_id: int,
+        title: str,
+        start_date: str,
+        end_date: str,
+        description: str,
+    ) -> EventCalendar:
+        url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
+        data = {
+            "title": title,
+            "start_date": start_date,
+            "end_date": end_date,
+            "description": description,
+        }
+        logger.info(
+            "Updating calendar event id=%s %r on %s (%s -> %s)", event_id, title, self.url, start_date, end_date
+        )
+        logger.debug("Update event payload for %s: %s", self.url, data)
+        traces = self._get_trace_config()
+        async with aiohttp.ClientSession(trace_configs=traces) as session:
+            async with session.post(url, json=data, auth=self.auth) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    event = self._create_event_from_response(data)
+                    logger.info("Updated calendar event id=%s url=%s on %s", event.id, event.url, self.url)
+                    return event
+                body = await response.text()
+                logger.error(
+                    "Failed to update event id=%s on %s: HTTP %s POST %s\nrequest body: %s\nresponse body: %s",
+                    event_id,
+                    self.url,
+                    response.status,
+                    url,
+                    data,
+                    body,
+                )
+                raise BotException(f"Failed to update event: {response.status} {body}")
+
     async def delete_calendar_event(self, event_id: int) -> None:
         url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
         logger.info("Deleting calendar event id=%s on %s", event_id, self.url)
@@ -130,6 +169,14 @@ class DeleteResult:
     """Outcome of deleting an event across every site it was created on."""
 
     succeeded: list[str]
+    failures: dict[str, Exception]
+
+
+@dataclass
+class UpdateResult:
+    """Outcome of updating an event across every site it was created on."""
+
+    events: dict[str, EventCalendar]
     failures: dict[str, Exception]
 
 
@@ -186,6 +233,43 @@ class WordpressMulti:
             else:
                 events[site_key] = result
         return CreateResult(events=events, failures=failures)
+
+    async def update_calendar_event(
+        self,
+        events: dict[str, int],
+        title: str,
+        start_date: str,
+        end_date: str,
+        description: str,
+    ) -> UpdateResult:
+        """Update the given per-site event ids. Sites not present in `events` are skipped
+        (e.g. creation failed there in the first place, so there is nothing to update)."""
+
+        async def _update(site_key: str, event_id: int) -> EventCalendar:
+            return await self.sites[site_key].update_calendar_event(
+                event_id=event_id,
+                title=title,
+                start_date=start_date,
+                end_date=end_date,
+                description=description,
+            )
+
+        site_keys = list(events.keys())
+        logger.info("Updating calendar event %r on sites %s", title, site_keys)
+        results = await asyncio.gather(
+            *(_update(site_key, events[site_key]) for site_key in site_keys), return_exceptions=True
+        )
+
+        updated: dict[str, EventCalendar] = {}
+        failures: dict[str, Exception] = {}
+        for site_key, result in zip(site_keys, results):
+            if isinstance(result, BaseException):
+                assert isinstance(result, Exception)
+                failures[site_key] = result
+                logger.error("Failed to update event on site %s", site_key, exc_info=result)
+            else:
+                updated[site_key] = result
+        return UpdateResult(events=updated, failures=failures)
 
     async def delete_calendar_event(self, events: dict[str, int]) -> DeleteResult:
         """Delete the given per-site event ids. Sites not present in `events` are skipped
