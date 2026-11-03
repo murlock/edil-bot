@@ -47,6 +47,7 @@ def wordpress_fixture() -> Iterator[MagicMock]:
 @pytest.fixture(name="reservations")
 def reservations_fixture() -> Iterator[MagicMock]:
     with patch("bot.main.reservations") as db:
+        db.ping = AsyncMock()
         db.save = AsyncMock()
         db.save_event = AsyncMock()
         yield db
@@ -103,3 +104,22 @@ async def test_callback_db_failure_rolls_back_wordpress_events(
     wordpress.delete_calendar_event.assert_awaited_once_with({"site1": 1})
     assert "enregistrement" in thread.send.await_args.args[0]
     assert "n'a pas pu être enregistrée" in interaction.followup.send.await_args_list[-1].args[0]
+
+
+@pytest.mark.asyncio
+async def test_callback_db_unavailable_publishes_nothing(
+    interaction: MagicMock,
+    forum: MagicMock,
+    wordpress: MagicMock,
+    reservations: MagicMock,
+) -> None:
+    reservations.ping.side_effect = RuntimeError("db down")
+    wordpress.create_calendar_event = AsyncMock()
+
+    await make_modal().callback(interaction)
+
+    forum.create_thread.assert_not_awaited()
+    wordpress.create_calendar_event.assert_not_awaited()
+    reservations.save.assert_not_awaited()
+    interaction.followup.send.assert_awaited_once()
+    assert "temporairement indisponible" in interaction.followup.send.await_args.args[0]

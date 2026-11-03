@@ -234,10 +234,13 @@ async def test_connect_is_idempotent(store: ReservationStore) -> None:
 
 
 @pytest.mark.asyncio
-async def test_use_before_connect_raises(mysql_settings: MySQLSettings) -> None:
+async def test_use_before_connect_connects_lazily(mysql_settings: MySQLSettings) -> None:
     reservation_store = _make_store(mysql_settings)
-    with pytest.raises(RuntimeError):
-        await reservation_store.get(_random_thread_id())
+    try:
+        await reservation_store.ping()
+        assert await reservation_store.get(_random_thread_id()) is None
+    finally:
+        await reservation_store.close()
 
 
 @pytest.mark.asyncio

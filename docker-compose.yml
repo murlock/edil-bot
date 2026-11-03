@@ -16,6 +16,7 @@ services:
 
   mysql:
     image: mysql:8.4
+    restart: unless-stopped
     environment:
       MYSQL_DATABASE: ${DB_NAME:-edil_bot}
       MYSQL_USER: ${DB_USER:-edil_bot}

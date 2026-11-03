@@ -94,9 +94,13 @@ reservations: ReservationStore = ReservationStore(
 async def on_ready() -> None:
     if bot.user is None:
         return
-    # connect() is idempotent, so a gateway reconnect firing on_ready again is harmless.
-    await reservations.connect()
     logging.info("Logged in as %s - %s", bot.user.name, bot.user.id)
+    # Warm up the DB pool. connect() is idempotent, and the store connects lazily on first
+    # use, so a failure here (e.g. MySQL still starting after a reboot) is only logged.
+    try:
+        await reservations.connect()
+    except Exception:  # pylint: disable=broad-exception-caught
+        logging.exception("Could not connect to the database at startup; will retry on first use.")
 
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
@@ -228,6 +232,18 @@ class ReservationModal(EventDetailsModal):
         errors = self.get_errors()
         if errors:
             await _send_validation_errors(interaction, errors, self)
+            return
+
+        # Check the DB before publishing anything: otherwise we would create the forum
+        # thread and the WordPress events only to roll them back in _save_or_rollback.
+        try:
+            await reservations.ping()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logging.exception("Database unavailable; refusing reservation from %s.", self.author)
+            await interaction.followup.send(
+                "⚠️ La réservation est temporairement indisponible. Merci de réessayer dans quelques minutes.",
+                ephemeral=True,
+            )
             return
 
         assert self.parsed_date is not None

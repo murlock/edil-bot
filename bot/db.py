@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import logging
 from dataclasses import dataclass
@@ -44,20 +45,18 @@ class ReservationStore:
         self._password = password
         self._database = database
         self._pool: aiomysql.Pool | None = None
+        self._connect_lock = asyncio.Lock()
 
     async def connect(self) -> None:
         """Create the connection pool and ensure the schema exists. Safe to call more than once."""
-        if self._pool is not None:
-            return
-        self._pool = await aiomysql.create_pool(
-            host=self._host,
-            port=self._port,
-            user=self._user,
-            password=self._password,
-            db=self._database,
-            autocommit=True,
-        )
-        await self._ensure_schema()
+        await self._get_pool()
+
+    async def ping(self) -> None:
+        """Raise if the database is unreachable. Connects first if no pool exists yet."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT 1")
 
     async def close(self) -> None:
         if self._pool is None:
@@ -66,8 +65,7 @@ class ReservationStore:
         await self._pool.wait_closed()
         self._pool = None
 
-    async def _ensure_schema(self) -> None:
-        pool = self._require_pool()
+    async def _ensure_schema(self, pool: aiomysql.Pool) -> None:
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -133,10 +131,36 @@ class ReservationStore:
                     )
                     await cur.execute("ALTER TABLE reservations DROP COLUMN event_id")
 
-    def _require_pool(self) -> aiomysql.Pool:
-        if self._pool is None:
-            raise RuntimeError("ReservationStore.connect() must be awaited before use.")
-        return self._pool
+    async def _get_pool(self) -> aiomysql.Pool:
+        """Return the pool, connecting on first use.
+
+        Connecting lazily (instead of only once at startup) lets the bot recover when
+        MySQL was not ready yet at boot: the next command simply retries the connection.
+        """
+        if self._pool is not None:
+            return self._pool
+        async with self._connect_lock:
+            # Another caller may have connected while we waited for the lock.
+            if self._pool is not None:
+                return self._pool
+            pool = await aiomysql.create_pool(
+                host=self._host,
+                port=self._port,
+                user=self._user,
+                password=self._password,
+                db=self._database,
+                autocommit=True,
+            )
+            try:
+                await self._ensure_schema(pool)
+            except BaseException:
+                # Only publish the pool once the schema is in place, so a failed
+                # migration is retried on the next call instead of being skipped.
+                pool.close()
+                await pool.wait_closed()
+                raise
+            self._pool = pool
+            return pool
 
     async def save(
         self,
@@ -150,7 +174,7 @@ class ReservationStore:
         end_time: datetime.time | None,
         comment: str,
     ) -> None:
-        pool = self._require_pool()
+        pool = await self._get_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -184,7 +208,7 @@ class ReservationStore:
                 )
 
     async def get(self, thread_id: int) -> Reservation | None:
-        pool = self._require_pool()
+        pool = await self._get_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -209,7 +233,7 @@ class ReservationStore:
                 )
 
     async def delete(self, thread_id: int) -> None:
-        pool = self._require_pool()
+        pool = await self._get_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("DELETE FROM wp_events WHERE thread_id = %s", (thread_id,))
@@ -218,7 +242,7 @@ class ReservationStore:
     async def save_event(self, thread_id: int, site_key: str, event_id: int) -> None:
         """Record that `thread_id` has a WordPress event on `site_key`. Called once per
         site that successfully created an event; sites that fail simply have no row here."""
-        pool = self._require_pool()
+        pool = await self._get_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -232,7 +256,7 @@ class ReservationStore:
 
     async def get_events(self, thread_id: int) -> dict[str, int]:
         """Return {site_key: event_id} for every WordPress site an event was created on."""
-        pool = self._require_pool()
+        pool = await self._get_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("SELECT site_key, event_id FROM wp_events WHERE thread_id = %s", (thread_id,))
