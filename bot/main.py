@@ -32,7 +32,7 @@ def parse_role_id(raw: str | None) -> int | None:
     return role_id if role_id > 0 else None
 
 
-# Discord role held by "permanents" (trained members): only they may run /ouverture, /edit and /annulation.
+# Discord role held by "permanents" (trained members): only they may run /ouverture, /edit, /annulation and /tag.
 ROLE_ALLOWED_ID = parse_role_id(os.getenv("ROLE_ALLOWED_ID"))
 NOT_ALLOWED_MESSAGE = (
     "Seules les permanents peuvent ouvrir l'EDIL. Si vous êtes intéressé, n'hésitez pas à demander !"
@@ -730,6 +730,8 @@ async def edit(ctx: discord.ApplicationContext) -> None:
 )
 @discord.option("nom", str, description="Tag à ajouter", autocomplete=tag_autocomplete)
 async def tag(ctx: discord.ApplicationContext, nom: str) -> None:
+    if await reject_if_not_allowed(ctx):
+        return
     thread = ctx.channel
     if not isinstance(thread, discord.Thread) or not isinstance(thread.parent, discord.ForumChannel):
         await ctx.response.send_message(
@@ -739,11 +741,6 @@ async def tag(ctx: discord.ApplicationContext, nom: str) -> None:
     reservation = await reservations.get(thread.id)
     if reservation is None:
         await ctx.response.send_message("Aucune réservation trouvée pour ce thread !", ephemeral=True)
-        return
-    is_author = ctx.author.id == reservation.author_id
-    is_admin = isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
-    if not is_author and not is_admin:
-        await ctx.response.send_message("Vous n'êtes pas l'auteur de cette réservation !", ephemeral=True)
         return
     forum_tag = discord.utils.get(thread.parent.available_tags, name=nom)
     if forum_tag is None:

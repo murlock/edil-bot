@@ -48,7 +48,7 @@ discord-bot
 
 5. **Set up your environment variables:**
    Create a `.env` file in the root directory (see `.env.sample`) and add your Discord bot token
-   and the ID of the role allowed to run `/ouverture`, `/edit` and `/annulation` (the bot refuses
+   and the ID of the role allowed to run `/ouverture`, `/edit`, `/annulation` and `/tag` (the bot refuses
    to start without it):
    ```
    DISCORD_TOKEN=your_bot_token_here

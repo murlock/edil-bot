@@ -5,6 +5,7 @@ import pytest
 
 from bot import main
 from bot.db import Reservation
+from tests.factories import make_member
 
 AUTHOR_ID = 111
 OTHER_ID = 222
@@ -33,13 +34,10 @@ def _make_thread(applied: list[discord.ForumTag] | None = None) -> MagicMock:
     return thread
 
 
-def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID, admin: bool = False) -> MagicMock:
+def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID, has_role: bool = True) -> MagicMock:
     ctx = MagicMock(spec=discord.ApplicationContext)
     ctx.channel = thread
-    ctx.author = MagicMock(spec=discord.Member)
-    ctx.author.id = author_id
-    ctx.author.name = "tester"
-    ctx.author.guild_permissions.manage_threads = admin
+    ctx.author = make_member(author_id, has_role=has_role)
     ctx.response.send_message = AsyncMock()
     return ctx
 
@@ -91,13 +89,14 @@ async def test_tag_rejects_thread_without_reservation(reservation_store: MagicMo
 
 
 @pytest.mark.asyncio
-async def test_tag_rejects_non_author_non_admin() -> None:
+async def test_tag_refused_without_role_even_for_author(reservation_store: MagicMock) -> None:  # pylint: disable=redefined-outer-name
     thread = _make_thread()
-    ctx = _make_ctx(thread, author_id=OTHER_ID)
+    ctx = _make_ctx(thread, has_role=False)
 
     await main.tag.callback(ctx, "Tournoi")
 
-    assert "n'êtes pas l'auteur" in _sent_text(ctx)
+    ctx.response.send_message.assert_awaited_once_with(main.NOT_ALLOWED_MESSAGE, ephemeral=True)
+    reservation_store.get.assert_not_called()
     thread.edit.assert_not_awaited()
 
 
@@ -115,9 +114,9 @@ async def test_author_can_add_tag() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_can_add_tag_to_someone_elses_reservation() -> None:
+async def test_any_permanent_can_add_tag_to_someone_elses_reservation() -> None:
     thread = _make_thread()
-    ctx = _make_ctx(thread, author_id=OTHER_ID, admin=True)
+    ctx = _make_ctx(thread, author_id=OTHER_ID)
 
     await main.tag.callback(ctx, "Tournoi")
 

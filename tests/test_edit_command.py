@@ -7,25 +7,14 @@ import pytest
 from bot import main
 from bot.db import Reservation
 from bot.wordpress import EventCalendar, UpdateResult
-from tests.factories import TEST_ROLE_ID, make_member
+from tests.factories import make_member, make_reservation
 
 AUTHOR_ID = 111
 OTHER_ID = 222
 
 
 def _make_reservation(**overrides: object) -> Reservation:
-    defaults: dict[str, object] = {
-        "author_id": AUTHOR_ID,
-        "author_name": "tester",
-        "event_title": "Test Event",
-        "event_type": "Jeu Libre",
-        "event_date": datetime.date.today() + datetime.timedelta(days=5),
-        "start_time": datetime.time(10, 0),
-        "end_time": datetime.time(12, 0),
-        "comment": "Ancien commentaire",
-    }
-    defaults.update(overrides)
-    return Reservation(**defaults)  # type: ignore[arg-type]
+    return make_reservation(AUTHOR_ID, **{"comment": "Ancien commentaire", **overrides})
 
 
 def _make_thread() -> MagicMock:
@@ -52,11 +41,6 @@ def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID) -> Ma
 def _sent_text(ctx: MagicMock) -> str:
     ctx.response.send_message.assert_awaited_once()
     return str(ctx.response.send_message.await_args.args[0])
-
-
-@pytest.fixture(autouse=True)
-def allowed_role(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "ROLE_ALLOWED_ID", TEST_ROLE_ID)
 
 
 @pytest.fixture(autouse=True)

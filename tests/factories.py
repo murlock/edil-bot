@@ -1,7 +1,9 @@
+import datetime
 from unittest.mock import MagicMock
 
 import discord
 
+from bot.db import Reservation
 from bot.main import ReservationModal
 
 
@@ -34,3 +36,18 @@ def make_member(member_id: int, has_role: bool = True) -> MagicMock:
     member.name = "tester"
     member.roles = [make_role(1), make_role(TEST_ROLE_ID)] if has_role else [make_role(1)]
     return member
+
+
+def make_reservation(author_id: int, **overrides: object) -> Reservation:
+    """A complete reservation five days from now, owned by author_id."""
+    fields: dict[str, object] = {
+        "author_name": "tester",
+        "event_title": "Test Event",
+        "event_type": "Jeu Libre",
+        "event_date": datetime.date.today() + datetime.timedelta(days=5),
+        "start_time": datetime.time(10, 0),
+        "end_time": datetime.time(12, 0),
+        "comment": "",
+    }
+    fields.update(overrides)
+    return Reservation(author_id=author_id, **fields)  # type: ignore[arg-type]  # test-only overrides
