@@ -18,6 +18,8 @@ MYSQL_DATABASE = "edil_bot_test"
 def mysql_settings() -> Iterator[MySQLSettings]:
     """Start a throwaway MySQL server in Docker for the whole test session."""
     container = MySqlContainer("mysql:8.4", username=MYSQL_USER, password=MYSQL_PASSWORD, dbname=MYSQL_DATABASE)
+    # Keep the data dir in RAM: first-boot initialisation on disk can exceed the 120s readiness timeout.
+    container.with_tmpfs_mount("/var/lib/mysql")
     container.start()
     try:
         yield MySQLSettings(
