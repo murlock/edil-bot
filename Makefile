@@ -46,7 +46,7 @@ tests:
 # Full run: all tests, including tests/test_db.py, which starts a throwaway MySQL 8.4
 # container through Testcontainers (requires a running Docker daemon). -rs prints skip reasons.
 tests-db:
-	uv run pytest tests/ -rs $(ARGS)
+	uv run pytest tests/ $(ARGS)
 
 # Manual WordPress event create/delete smoke test, no Discord involved.
 # e.g. `make wp-smoke ARGS="--site site1"`

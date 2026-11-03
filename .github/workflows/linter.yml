@@ -11,20 +11,6 @@ jobs:
     lint:
         runs-on: ubuntu-latest
 
-        services:
-            mysql:
-                image: mysql:8
-                env:
-                    MYSQL_ALLOW_EMPTY_PASSWORD: yes
-                    MYSQL_DATABASE: edil_bot_test
-                ports:
-                    - 3306:3306
-                options: >-
-                    --health-cmd="mysqladmin ping -h 127.0.0.1"
-                    --health-interval=10s
-                    --health-timeout=5s
-                    --health-retries=5
-
         steps:
             - name: Checkout code
               uses: actions/checkout@v4
@@ -45,12 +31,8 @@ jobs:
                 make check
                 make mypy
 
+            # tests/test_db.py starts its own MySQL container through Testcontainers
+            # (Docker is available on GitHub-hosted Ubuntu runners).
             - name: Run test
-              env:
-                  DB_TEST_HOST: 127.0.0.1
-                  DB_TEST_PORT: "3306"
-                  DB_TEST_USER: root
-                  DB_TEST_PASSWORD: ""
-                  DB_TEST_NAME: edil_bot_test
               run: |
-                make tests
+                make tests-db
