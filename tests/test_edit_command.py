@@ -33,6 +33,9 @@ def _make_thread() -> MagicMock:
     thread.jump_url = "https://discord.test/channels/1/42"
     thread.edit = AsyncMock()
     thread.send = AsyncMock()
+    starter = MagicMock(spec=discord.Message)
+    starter.edit = AsyncMock()
+    thread.fetch_message = AsyncMock(return_value=starter)
     return thread
 
 
@@ -193,6 +196,48 @@ async def test_edit_modal_renames_thread_and_saves(
     assert reservation_store.save.await_args.kwargs["event_title"] == "Nouveau titre"
     assert reservation_store.save.await_args.kwargs["comment"] == "Nouveau commentaire"
     thread.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_unarchives_thread_when_renaming(interaction: MagicMock) -> None:
+    """Threads auto-archive after inactivity; Discord refuses to rename an archived thread
+    unless the same request unarchives it."""
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+
+    await _make_edit_modal().callback(interaction)
+
+    assert thread.edit.await_args.kwargs["archived"] is False
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_rewrites_starter_message(interaction: MagicMock) -> None:
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+
+    await _make_edit_modal().callback(interaction)
+
+    thread.fetch_message.assert_awaited_once_with(42)
+    starter = thread.fetch_message.return_value
+    starter.edit.assert_awaited_once()
+    content = starter.edit.await_args.kwargs["content"]
+    assert "Name: Nouveau titre" in content
+    assert "Commentaire: Nouveau commentaire" in content
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_still_saves_when_starter_message_is_missing(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    thread = _make_thread()
+    thread.fetch_message.side_effect = discord.NotFound(MagicMock(status=404), "Unknown Message")
+    interaction.client.get_channel.return_value = thread
+
+    await _make_edit_modal().callback(interaction)
+
+    reservation_store.save.assert_awaited_once()
+    interaction.followup.send.assert_awaited_once_with("Réservation mise à jour.", ephemeral=True)
 
 
 @pytest.mark.asyncio

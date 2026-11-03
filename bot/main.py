@@ -72,6 +72,14 @@ def format_thread_name(
     )
 
 
+def format_thread_content(event_type: str, name: str, date_str: str, comment: str) -> str:
+    """Body of the thread's starter message, written at creation and rewritten by /edit."""
+    content = f"Reservation details:\nType: {event_type}\nName: {name}\nDate: {date_str}"
+    if comment:
+        content += f"\nCommentaire: {comment}"
+    return content
+
+
 # Set up the bot with a command prefix
 intents = discord.Intents.default()
 intents.messages = True  # Enable message-related events
@@ -263,14 +271,13 @@ class ReservationModal(EventDetailsModal):
         if forum is None:
             return
 
-        content = f"Reservation details:\nType: {self.event_type}\nName: {self.name.value}\nDate: {date_str}"
-        if self.comment.value:
-            content += f"\nCommentaire: {self.comment.value}"
+        content = format_thread_content(
+            self.event_type, self.name.value or "", date_str, self.comment.value or ""
+        )
 
         thread = await forum.create_thread(
             name=thread_name,
             content=content,
-            auto_archive_duration=60,
         )
         logging.info("%s %s", thread, thread.id)
 
@@ -578,9 +585,13 @@ class EditModal(EventDetailsModal):
             self.parsed_date, self.start_time, self.end_time, self.author, self.event_type
         )
         try:
-            await thread.edit(name=new_name, reason=f"Réservation modifiée par {self.author}.")
+            # Threads auto-archive after the forum's inactivity delay, and Discord rejects renaming
+            # an archived thread unless the same request also unarchives it.
+            await thread.edit(name=new_name, archived=False, reason=f"Réservation modifiée par {self.author}.")
         except discord.HTTPException:
             logging.exception("Failed to rename thread %s after edit.", thread.id)
+
+        await self._update_starter_message(thread, date_str)
 
         failures = await self._sync_wordpress_event(thread, date_str)
 
@@ -604,6 +615,18 @@ class EditModal(EventDetailsModal):
                 f"⚠️ La mise à jour du calendrier WordPress a échoué pour : {failed_sites}. "
                 "Un administrateur devra la faire manuellement."
             )
+
+    async def _update_starter_message(self, thread: discord.Thread, date_str: str) -> None:
+        """Rewrite the forum post's first message with the edited details. In a forum
+        thread the starter message shares the thread's id."""
+        content = format_thread_content(
+            self.event_type, self.name.value or "", date_str, self.comment.value or ""
+        )
+        try:
+            message = await thread.fetch_message(thread.id)
+            await message.edit(content=content)
+        except discord.HTTPException:
+            logging.exception("Failed to update starter message of thread %s after edit.", thread.id)
 
     async def _sync_wordpress_event(self, thread: discord.Thread, date_str: str) -> dict[str, Exception]:
         """Push the edited name/date/time/comment to every WordPress site the reservation
