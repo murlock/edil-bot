@@ -7,6 +7,7 @@ import pytest
 from bot import main
 from bot.db import Reservation
 from bot.wordpress import EventCalendar, UpdateResult
+from tests.factories import TEST_ROLE_ID, make_member
 
 AUTHOR_ID = 111
 OTHER_ID = 222
@@ -39,13 +40,10 @@ def _make_thread() -> MagicMock:
     return thread
 
 
-def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID, admin: bool = False) -> MagicMock:
+def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID) -> MagicMock:
     ctx = MagicMock(spec=discord.ApplicationContext)
     ctx.channel = thread
-    ctx.author = MagicMock(spec=discord.Member)
-    ctx.author.id = author_id
-    ctx.author.name = "tester"
-    ctx.author.guild_permissions.manage_threads = admin
+    ctx.author = make_member(author_id)
     ctx.response.send_message = AsyncMock()
     ctx.response.send_modal = AsyncMock()
     return ctx
@@ -54,6 +52,11 @@ def _make_ctx(thread: discord.abc.Messageable, author_id: int = AUTHOR_ID, admin
 def _sent_text(ctx: MagicMock) -> str:
     ctx.response.send_message.assert_awaited_once()
     return str(ctx.response.send_message.await_args.args[0])
+
+
+@pytest.fixture(autouse=True)
+def allowed_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(main, "ROLE_ALLOWED_ID", TEST_ROLE_ID)
 
 
 @pytest.fixture(autouse=True)
@@ -94,15 +97,6 @@ async def test_edit_rejects_thread_without_reservation(reservation_store: MagicM
 
 
 @pytest.mark.asyncio
-async def test_edit_rejects_non_author_non_admin() -> None:
-    ctx = _make_ctx(_make_thread(), author_id=OTHER_ID)
-
-    await main.edit.callback(ctx)
-
-    assert "n'êtes pas l'auteur" in _sent_text(ctx)
-
-
-@pytest.mark.asyncio
 async def test_author_can_open_edit_modal() -> None:
     ctx = _make_ctx(_make_thread())
 
@@ -116,8 +110,8 @@ async def test_author_can_open_edit_modal() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_can_open_edit_modal_for_someone_elses_reservation() -> None:
-    ctx = _make_ctx(_make_thread(), author_id=OTHER_ID, admin=True)
+async def test_any_permanent_can_open_edit_modal_for_someone_elses_reservation() -> None:
+    ctx = _make_ctx(_make_thread(), author_id=OTHER_ID)
 
     await main.edit.callback(ctx)
 

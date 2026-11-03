@@ -15,9 +15,14 @@ mypy:
 pylint:
 	uv run pylint bot/ tests/
 
-run:
+run-all:
 	docker compose build
 	docker compose up --force-recreate -d
+	docker compose logs -f
+
+run:
+	docker compose build bot
+	docker compose up --force-recreate -d bot
 	docker compose logs -f
 
 clean:

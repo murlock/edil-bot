@@ -2,6 +2,7 @@ import datetime
 import logging
 import os
 import re
+import sys
 
 import dateparser
 import discord
@@ -18,6 +19,24 @@ load_dotenv(verbose=True)
 TOKEN = os.getenv("DISCORD_TOKEN")
 EVENTS_CHANNEL_ID = int(os.getenv("EVENTS_CHANNEL_ID", "-1"))
 GUILD_IDS = [int(g) for g in os.getenv("GUILD_IDS", "").split(",") if g] or None
+
+
+def parse_role_id(raw: str | None) -> int | None:
+    """Return the role ID from ROLE_ALLOWED_ID, or None when it is missing or not a positive integer.
+
+    Never raises: the bot refuses to start in main() instead, so importing this module (e.g. in tests)
+    works without the variable set."""
+    if raw is None or not raw.strip().isdigit():
+        return None
+    role_id = int(raw)
+    return role_id if role_id > 0 else None
+
+
+# Discord role held by "permanents" (trained members): only they may run /ouverture, /edit and /annulation.
+ROLE_ALLOWED_ID = parse_role_id(os.getenv("ROLE_ALLOWED_ID"))
+NOT_ALLOWED_MESSAGE = (
+    "Seules les permanents peuvent ouvrir l'EDIL. Si vous êtes intéressé, n'hésitez pas à demander !"
+)
 
 DATE_PARSER_SETTINGS = {"PREFER_DATES_FROM": "future"}
 # MAX_RESERVATION_ADVANCE_DAYS = 90
@@ -54,6 +73,21 @@ def parse_time_input(value: str) -> datetime.time | None:
     hour, minute = match.group(1), match.group(2) or "00"
     parsed = dateparser.parse(f"{hour}:{minute}", languages=["fr"])
     return parsed.time() if parsed else None
+
+
+def has_allowed_role(author: discord.User | discord.Member) -> bool:
+    """True when the caller is a server member holding the ROLE_ALLOWED_ID role."""
+    if ROLE_ALLOWED_ID is None or not isinstance(author, discord.Member):
+        return False
+    return any(role.id == ROLE_ALLOWED_ID for role in author.roles)
+
+
+async def reject_if_not_allowed(ctx: discord.ApplicationContext) -> bool:
+    """Reply privately and return True when the caller lacks the permanent role."""
+    if has_allowed_role(ctx.author):
+        return False
+    await ctx.response.send_message(NOT_ALLOWED_MESSAGE, ephemeral=True)
+    return True
 
 
 def format_time(time: datetime.time) -> str:
@@ -443,6 +477,8 @@ async def _save_or_rollback(
 async def reserve(
     ctx: discord.ApplicationContext,
 ) -> None:
+    if await reject_if_not_allowed(ctx):
+        return
     view = EventTypeView(author=ctx.author.name, author_id=ctx.author.id, modal_cls=ReservationModal)
     await ctx.response.send_message(
         "Quel type d'évènement souhaitez-vous annoncer ?", view=view, ephemeral=True
@@ -455,6 +491,8 @@ async def reserve(
     guild_ids=GUILD_IDS,
 )
 async def cancel(ctx: discord.ApplicationContext) -> None:
+    if await reject_if_not_allowed(ctx):
+        return
     if ctx.channel is None:
         await ctx.response.send_message(
             "Pas de channel !",
@@ -498,18 +536,6 @@ async def cancel(ctx: discord.ApplicationContext) -> None:
     if reservation is None:
         await ctx.response.send_message(
             "Aucune réservation trouvée pour ce thread !",
-            ephemeral=True,
-        )
-        return
-    is_author = ctx.author.id == reservation.author_id
-    # TODO: manage_threads currently lets any moderator with thread management cancel
-    # someone else's reservation. Consider tightening this to guild_permissions.administrator,
-    # or to membership in a specific staff role (e.g. checking a ROLE_ID env var against
-    # ctx.author.roles), if that's too broad for this server.
-    is_admin = isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
-    if not is_author and not is_admin:
-        await ctx.response.send_message(
-            "Vous n'êtes pas l'auteur de cette réservation !",
             ephemeral=True,
         )
         return
@@ -671,6 +697,8 @@ class EditModal(EventDetailsModal):
     guild_ids=GUILD_IDS,
 )
 async def edit(ctx: discord.ApplicationContext) -> None:
+    if await reject_if_not_allowed(ctx):
+        return
     thread = ctx.channel
     if not isinstance(thread, discord.Thread):
         await ctx.response.send_message(
@@ -680,11 +708,6 @@ async def edit(ctx: discord.ApplicationContext) -> None:
     reservation = await reservations.get(thread.id)
     if reservation is None:
         await ctx.response.send_message("Aucune réservation trouvée pour ce thread !", ephemeral=True)
-        return
-    is_author = ctx.author.id == reservation.author_id
-    is_admin = isinstance(ctx.author, discord.Member) and ctx.author.guild_permissions.manage_threads
-    if not is_author and not is_admin:
-        await ctx.response.send_message("Vous n'êtes pas l'auteur de cette réservation !", ephemeral=True)
         return
     modal = EditModal(
         thread_id=thread.id,
@@ -744,6 +767,11 @@ def main() -> None:
     if TOKEN is None:
         logging.error("No token provided. Please set the DISCORD_TOKEN environment variable.")
         return
+    if ROLE_ALLOWED_ID is None:
+        logging.error(
+            "ROLE_ALLOWED_ID is missing or invalid. Please set it to the Discord role ID of permanents."
+        )
+        sys.exit(1)
 
     logging.info("Running bot...")
     bot.run(TOKEN)
