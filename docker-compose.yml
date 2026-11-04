@@ -1,6 +1,8 @@
 services:
   bot:
-    build: .
+    build:
+      context: .
+      target: dev
     volumes:
       - .:/app
       - venv:/app/.venv

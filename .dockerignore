@@ -4,4 +4,8 @@ __pycache__
 .mypy_cache
 .ruff_cache
 .git
+.github
 .env
+.env.*
+!.env.sample
+gitleaks.json

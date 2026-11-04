@@ -25,6 +25,11 @@ run:
 	docker compose up --force-recreate -d bot
 	docker compose logs -f
 
+# Production stack (prod image, no source mount, MySQL not exposed on the host).
+run-prod:
+	docker compose -f docker-compose.prod.yml up -d
+	docker compose -f docker-compose.prod.yml logs -f bot
+
 clean:
 	rm -rf $(VENV_DIR)
 
@@ -39,7 +44,7 @@ upgrade:
 	uv sync --all-groups
 
 push:
-	docker build -t registry.murlock.org/edil-bot:latest .
+	docker build --target prod -t registry.murlock.org/edil-bot:latest .
 	docker push registry.murlock.org/edil-bot:latest
 
 .PHONY: tests tests-db
