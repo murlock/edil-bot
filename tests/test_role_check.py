@@ -100,7 +100,7 @@ def test_has_allowed_role_false_when_role_not_configured(monkeypatch: pytest.Mon
 async def test_ouverture_refused_without_role() -> None:
     ctx = _make_ctx(make_member(AUTHOR_ID, has_role=False))
 
-    await main.reserve.callback(ctx)
+    await main.reserve(ctx)
 
     _assert_only_refused(ctx)
 
@@ -109,7 +109,7 @@ async def test_ouverture_refused_without_role() -> None:
 async def test_ouverture_shows_event_type_choice_with_role() -> None:
     ctx = _make_ctx(make_member(AUTHOR_ID))
 
-    await main.reserve.callback(ctx)
+    await main.reserve(ctx)
 
     ctx.response.send_message.assert_awaited_once()
     assert isinstance(ctx.response.send_message.await_args.kwargs["view"], main.EventTypeView)
@@ -122,7 +122,7 @@ async def test_ouverture_shows_event_type_choice_with_role() -> None:
 async def test_edit_refused_without_role_even_for_author(reservation_store: MagicMock) -> None:
     ctx = _make_ctx(make_member(AUTHOR_ID, has_role=False))
 
-    await main.edit.callback(ctx)
+    await main.edit(ctx)
 
     _assert_only_refused(ctx)
     reservation_store.get.assert_not_called()
@@ -132,7 +132,7 @@ async def test_edit_refused_without_role_even_for_author(reservation_store: Magi
 async def test_edit_opens_modal_with_role() -> None:
     ctx = _make_ctx(make_member(OTHER_ID))
 
-    await main.edit.callback(ctx)
+    await main.edit(ctx)
 
     ctx.response.send_modal.assert_awaited_once()
 
@@ -147,7 +147,7 @@ async def test_annulation_refused_without_role_even_for_author(
     thread = _make_thread()
     ctx = _make_ctx(make_member(AUTHOR_ID, has_role=False), thread)
 
-    await main.cancel.callback(ctx)
+    await main.cancel(ctx)
 
     _assert_only_refused(ctx)
     reservation_store.get.assert_not_called()
@@ -161,7 +161,7 @@ async def test_annulation_closes_someone_elses_thread_with_role(reservation_stor
     thread = _make_thread()
     ctx = _make_ctx(make_member(OTHER_ID), thread)
 
-    await main.cancel.callback(ctx)
+    await main.cancel(ctx)
 
     thread.edit.assert_awaited_once_with(archived=True, locked=True, reason="Réservation annulée.")
     reservation_store.delete.assert_awaited_once_with(thread.id)
@@ -173,7 +173,7 @@ async def test_annulation_refused_for_non_member() -> None:
     user.id = AUTHOR_ID
     ctx = _make_ctx(user)
 
-    await main.cancel.callback(ctx)
+    await main.cancel(ctx)
 
     _assert_only_refused(ctx)
 

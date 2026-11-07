@@ -12,6 +12,10 @@ class EventTypeSelect(discord.ui.Select):
         self.modal_cls = modal_cls
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        # py-cord types `values` as None until the user has picked an option; this
+        # callback only fires after a pick, so an empty selection means nothing to do.
+        if not self.values:
+            return
         new_modal = self.modal_cls(
             author=self.author,
             author_id=self.author_id,

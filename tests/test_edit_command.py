@@ -65,7 +65,7 @@ def wordpress(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 async def test_edit_rejects_channel_that_is_not_a_thread() -> None:
     ctx = _make_ctx(MagicMock(spec=discord.TextChannel))
 
-    await main.edit.callback(ctx)
+    await main.edit(ctx)
 
     assert "doit être utilisée" in _sent_text(ctx)
 
@@ -75,7 +75,7 @@ async def test_edit_rejects_thread_without_reservation(reservation_store: MagicM
     reservation_store.get.return_value = None
     ctx = _make_ctx(_make_thread())
 
-    await main.edit.callback(ctx)
+    await main.edit(ctx)
 
     assert "Aucune réservation" in _sent_text(ctx)
 
@@ -84,7 +84,7 @@ async def test_edit_rejects_thread_without_reservation(reservation_store: MagicM
 async def test_author_can_open_edit_modal() -> None:
     ctx = _make_ctx(_make_thread())
 
-    await main.edit.callback(ctx)
+    await main.edit(ctx)
 
     ctx.response.send_modal.assert_awaited_once()
     modal = ctx.response.send_modal.await_args.args[0]
@@ -97,7 +97,7 @@ async def test_author_can_open_edit_modal() -> None:
 async def test_any_permanent_can_open_edit_modal_for_someone_elses_reservation() -> None:
     ctx = _make_ctx(_make_thread(), author_id=OTHER_ID)
 
-    await main.edit.callback(ctx)
+    await main.edit(ctx)
 
     ctx.response.send_modal.assert_awaited_once()
 

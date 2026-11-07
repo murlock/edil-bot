@@ -71,7 +71,7 @@ def reservation_store(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 async def test_tag_rejects_channel_that_is_not_a_forum_thread() -> None:
     ctx = _make_ctx(MagicMock(spec=discord.TextChannel))
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     assert "doit être utilisée" in _sent_text(ctx)
 
@@ -82,7 +82,7 @@ async def test_tag_rejects_thread_without_reservation(reservation_store: MagicMo
     thread = _make_thread()
     ctx = _make_ctx(thread)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     assert "Aucune réservation" in _sent_text(ctx)
     thread.edit.assert_not_awaited()
@@ -93,7 +93,7 @@ async def test_tag_refused_without_role_even_for_author(reservation_store: Magic
     thread = _make_thread()
     ctx = _make_ctx(thread, has_role=False)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     ctx.response.send_message.assert_awaited_once_with(main.NOT_ALLOWED_MESSAGE, ephemeral=True)
     reservation_store.get.assert_not_called()
@@ -105,7 +105,7 @@ async def test_author_can_add_tag() -> None:
     thread = _make_thread()
     ctx = _make_ctx(thread)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     thread.edit.assert_awaited_once()
     applied = thread.edit.await_args.kwargs["applied_tags"]
@@ -118,7 +118,7 @@ async def test_any_permanent_can_add_tag_to_someone_elses_reservation() -> None:
     thread = _make_thread()
     ctx = _make_ctx(thread, author_id=OTHER_ID)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     thread.edit.assert_awaited_once()
 
@@ -128,7 +128,7 @@ async def test_new_tag_is_appended_to_existing_tags() -> None:
     thread = _make_thread(applied=[_forum_tag(1, "Jeu Libre")])
     ctx = _make_ctx(thread)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     applied = thread.edit.await_args.kwargs["applied_tags"]
     assert [tag.name for tag in applied] == ["Jeu Libre", "Tournoi"]
@@ -139,7 +139,7 @@ async def test_unknown_tag_is_rejected() -> None:
     thread = _make_thread()
     ctx = _make_ctx(thread)
 
-    await main.tag.callback(ctx, "Inexistant")
+    await main.tag(ctx, "Inexistant")
 
     assert "Tag inconnu" in _sent_text(ctx)
     thread.edit.assert_not_awaited()
@@ -150,7 +150,7 @@ async def test_already_applied_tag_is_rejected() -> None:
     thread = _make_thread(applied=[_forum_tag(2, "Tournoi")])
     ctx = _make_ctx(thread)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     assert "déjà ajouté" in _sent_text(ctx)
     thread.edit.assert_not_awaited()
@@ -162,7 +162,7 @@ async def test_sixth_tag_is_rejected() -> None:
     thread = _make_thread(applied=applied)
     ctx = _make_ctx(thread)
 
-    await main.tag.callback(ctx, "Tournoi")
+    await main.tag(ctx, "Tournoi")
 
     assert "plus de" in _sent_text(ctx)
     thread.edit.assert_not_awaited()
