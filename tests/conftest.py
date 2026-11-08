@@ -19,8 +19,7 @@ def allowed_role(monkeypatch: pytest.MonkeyPatch) -> None:
     """Configure the permanent role for every test (the real value comes from ROLE_ALLOWED_ID)."""
     # Imported here, not at module level: bot.main needs DISCORD_TOKEN set (above) before import.
     from bot import main  # pylint: disable=import-outside-toplevel
-    from tests.factories import \
-        TEST_ROLE_ID  # pylint: disable=import-outside-toplevel
+    from tests.factories import TEST_ROLE_ID  # pylint: disable=import-outside-toplevel
 
     monkeypatch.setattr(main, "ROLE_ALLOWED_ID", TEST_ROLE_ID)
 

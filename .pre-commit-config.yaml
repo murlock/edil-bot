@@ -11,15 +11,13 @@ repos:
     rev: 0.6.17
     hooks:
       - id: uv-lock
-  - repo: https://github.com/charliermarsh/ruff-pre-commit
-    rev: v0.11.7  # Use the latest version of ruff
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.4  # keep in line with the `uvx ruff` version used locally and in CI
     hooks:
-      - id: ruff
+      # Lint (includes import sorting, rule I) before formatting, as ruff recommends.
+      - id: ruff-check
         args: [--fix]  # Automatically fix issues
-  - repo: https://github.com/pre-commit/mirrors-isort
-    rev: v5.10.1
-    hooks:
-      - id: isort
+      - id: ruff-format
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: 'v1.15.0'
     hooks:

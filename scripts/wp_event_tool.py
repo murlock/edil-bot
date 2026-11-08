@@ -115,7 +115,9 @@ async def cmd_smoke(args: argparse.Namespace) -> int:
     if not args.yes:
         input("press enter to delete the event(s) again...")
 
-    delete_result = await wordpress.delete_calendar_event({key: event.id for key, event in result.events.items()})
+    delete_result = await wordpress.delete_calendar_event(
+        {key: event.id for key, event in result.events.items()}
+    )
     for key in delete_result.succeeded:
         print(f"[{key}] deleted event")
     for key, exc in delete_result.failures.items():
