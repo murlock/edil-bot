@@ -1,71 +1,89 @@
-# Discord Bot
+# edil-bot
 
-This project is a simple Discord bot built using Python. It utilizes the `discord.py` library to interact with the Discord API and respond to user commands.
+Discord bot that announces EDIL openings. Permanents create, edit, tag and cancel events from slash
+commands; each event becomes a thread in a forum channel, is stored in MySQL, and is published to one
+or two WordPress sites (The Events Calendar).
 
-## Project Structure
+Built with [py-cord](https://pycord.dev/), `aiohttp`, `aiomysql` and `dateparser`, on Python 3.12+.
+
+## Slash commands
+
+| Command       | Who            | What                                                        |
+| ------------- | -------------- | ----------------------------------------------------------- |
+| `/hello`      | everyone       | Sanity check, replies with an ephemeral greeting.           |
+| `/ouverture`  | permanents     | Announce a new opening (choose the event type, then a form). |
+| `/edit`       | permanents     | Edit the reservation of the current thread.                 |
+| `/annulation` | permanents     | Cancel the opening of the current thread.                   |
+| `/tag`        | permanents     | Add a forum tag to the current thread.                      |
+
+"Permanents" are members holding the role `ROLE_ALLOWED_ID`.
+
+## Project structure
 
 ```
-discord-bot
-├── bot
-│   ├── __init__.py
-│   ├── main.py
-│   ├── commands
-│   │   └── __init__.py
-│   └── utils
-│       └── __init__.py
-├── requirements.txt
-├── .env
-└── README.md
+bot/
+  main.py        # bot, slash commands, modals, entry point (python -m bot.main)
+  forms.py       # Discord views / form helpers
+  db.py          # MySQL reservation store (schema is created/migrated at startup)
+  wordpress.py   # WordPress REST client, multi-site
+scripts/
+  wp_event_tool.py  # manual WordPress create/delete smoke test, no Discord
+tests/           # pytest suite (test_db.py uses a MySQL Testcontainer)
+Dockerfile       # targets: dev, prod (default)
+docker-compose.yml       # dev stack: source mounted, auto-reload
+docker-compose.prod.yml  # production stack
 ```
 
-## Setup Instructions
+## Configuration
 
-1. **Clone the repository:**
-   ```bash
-   git clone <repository-url>
-   cd discord-bot
-   ```
+Copy `.env.sample` to `.env` and fill it in.
 
-2. **Create a virtual environment:**
-   ```bash
-   python -m venv venv
-   ```
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | yes | Bot token. |
+| `ROLE_ALLOWED_ID` | yes | Role ID of permanents. The bot refuses to start without it. |
+| `EVENTS_CHANNEL_ID` | yes | Forum channel where events are posted. |
+| `GUILD_IDS` | no | Comma-separated guild IDs to register commands on (faster than global). |
+| `WP_SITE1_URL`, `WP_SITE1_USERNAME`, `WP_SITE1_APP_PASSWORD`, `WP_SITE1_VENUE` | yes | Primary WordPress site. `WP_URL`, `WP_USERNAME`, `WP_APP_PASSWORD`, `WP_VENUE` are accepted as legacy aliases. |
+| `WP_SITE2_*` | no | Second WordPress site. Omit `WP_SITE2_URL` to sync to one site only. |
+| `WP_VERBOSE` | no | `1`/`true` to trace WordPress HTTP calls. |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | yes | MySQL connection. Compose sets `DB_HOST=mysql`. |
+| `DB_ROOT_PASSWORD` | compose | MySQL root password for the compose `mysql` service. |
 
-3. **Activate the virtual environment:**
-   - On Windows:
-     ```bash
-     venv\Scripts\activate
-     ```
-   - On macOS/Linux:
-     ```bash
-     source venv/bin/activate
-     ```
+## Development
 
-4. **Install the required dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
-5. **Set up your environment variables:**
-   Create a `.env` file in the root directory (see `.env.sample`) and add your Discord bot token
-   and the ID of the role allowed to run `/ouverture`, `/edit`, `/annulation` and `/tag` (the bot refuses
-   to start without it):
-   ```
-   DISCORD_TOKEN=your_bot_token_here
-   ROLE_ALLOWED_ID=your_role_id_here
-   ```
-
-## Usage
-
-To run the bot, execute the following command in your terminal:
-```bash
-python bot/main.py
+```sh
+uv sync --all-groups   # install dependencies into .venv
+make precommit         # install the pre-commit hooks
+make run-all           # dev stack (bot + MySQL), reloads on changes in bot/
+make run               # rebuild and restart only the bot
 ```
 
-## Contributing
+Checks:
 
-Feel free to submit issues or pull requests if you have suggestions or improvements for the bot.
+```sh
+make check      # ruff format + ruff check + pylint
+make mypy
+make tests      # all tests except the DB integration tests
+make tests-db   # full suite, starts a throwaway MySQL 8.4 container (needs Docker)
+make wp-smoke ARGS="--site site1"   # create then delete a real WordPress event
+```
 
-## License
+## Production
 
-This project is licensed under the MIT License. See the LICENSE file for more details.
+The default `Dockerfile` target `prod` contains only the runtime dependencies and `bot/`. It runs as a
+non-root user without `uv`.
+
+```sh
+make push       # build the prod image and push registry.murlock.org/edil-bot:latest
+make run-prod   # docker compose -f docker-compose.prod.yml up -d, then follow bot logs
+```
+
+`docker-compose.prod.yml` needs `DB_PASSWORD` and `DB_ROOT_PASSWORD` set in `.env`. MySQL data lives in
+`/opt/edil-bot/mysql` and the MySQL port is not published on the host. The bot container runs with a
+read-only filesystem and all capabilities dropped.
+
+CI (`.github/workflows/`) runs lint, mypy and the full test suite, and publishes images to GHCR on
+pushes to `main` and on `v*.*.*` tags.

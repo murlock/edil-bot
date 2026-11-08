@@ -50,4 +50,3 @@ Code must work on Python 3.12+ (project `requires-python = ">=3.12"`).
 ## Testing
 
 * Use pytest-style, function-based tests in files named `test_*.py`. No `unittest.TestCase`, no test classes.
-* Mock async HTTP with `aioresponses`.
