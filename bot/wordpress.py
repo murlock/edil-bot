@@ -28,7 +28,7 @@ class Wordpress:
         self.app_password = app_password
         self.base_url = f"{url}/wp-json"
         # https://qualif.edil33.fr/wp-json/tribe/events/v1/events
-        self.auth = aiohttp.BasicAuth(login=self.username, password=self.app_password)
+        self.auth_headers = {"Authorization": aiohttp.encode_basic_auth(self.username, self.app_password)}
         self.verbose = verbose
 
     def _get_trace_config(self) -> list[aiohttp.TraceConfig]:
@@ -78,8 +78,8 @@ class Wordpress:
         logger.info("Creating calendar event %r on %s (%s -> %s)", title, self.url, start_date, end_date)
         logger.debug("Create event payload for %s: %s", self.url, data)
         traces = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=traces) as session:
-            async with session.post(url, json=data, auth=self.auth) as response:
+        async with aiohttp.ClientSession(trace_configs=traces, headers=self.auth_headers) as session:
+            async with session.post(url, json=data) as response:
                 if response.status == 201:
                     data = await response.json()
                     event = self._create_event_from_response(data)
@@ -116,8 +116,8 @@ class Wordpress:
         )
         logger.debug("Update event payload for %s: %s", self.url, data)
         traces = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=traces) as session:
-            async with session.post(url, json=data, auth=self.auth) as response:
+        async with aiohttp.ClientSession(trace_configs=traces, headers=self.auth_headers) as session:
+            async with session.post(url, json=data) as response:
                 if response.status == 200:
                     data = await response.json()
                     event = self._create_event_from_response(data)
@@ -139,8 +139,8 @@ class Wordpress:
         url = f"{self.base_url}/tribe/events/v1/events/{event_id}"
         logger.info("Deleting calendar event id=%s on %s", event_id, self.url)
         traces = self._get_trace_config()
-        async with aiohttp.ClientSession(trace_configs=traces) as session:
-            async with session.delete(url, auth=self.auth) as response:
+        async with aiohttp.ClientSession(trace_configs=traces, headers=self.auth_headers) as session:
+            async with session.delete(url) as response:
                 if response.status == 200:
                     logger.info("Deleted calendar event id=%s on %s", event_id, self.url)
                     return await response.json()
