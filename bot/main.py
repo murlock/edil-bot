@@ -606,6 +606,9 @@ class EditModal(EventDetailsModal):
             await interaction.followup.send("Thread introuvable.", ephemeral=True)
             return
 
+        # The reservation keeps its original author; the edit itself is credited to whoever
+        # submitted this modal, who may be another permanent or an admin.
+        editor = interaction.user.name if interaction.user is not None else self.author
         date_str = self.parsed_date.isoformat()
         new_name = format_thread_name(
             self.parsed_date, self.start_time, self.end_time, self.author, self.event_type
@@ -613,7 +616,7 @@ class EditModal(EventDetailsModal):
         try:
             # Threads auto-archive after the forum's inactivity delay, and Discord rejects renaming
             # an archived thread unless the same request also unarchives it.
-            await thread.edit(name=new_name, archived=False, reason=f"Réservation modifiée par {self.author}.")
+            await thread.edit(name=new_name, archived=False, reason=f"Réservation modifiée par {editor}.")
         except discord.HTTPException:
             logging.exception("Failed to rename thread %s after edit.", thread.id)
 
@@ -634,7 +637,7 @@ class EditModal(EventDetailsModal):
         )
 
         await interaction.followup.send("Réservation mise à jour.", ephemeral=True)
-        await thread.send(f"✏️ Réservation modifiée par {self.author}.")
+        await thread.send(f"✏️ Réservation modifiée par {editor}.")
         if failures:
             failed_sites = ", ".join(sorted(failures))
             await thread.send(

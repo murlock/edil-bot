@@ -124,6 +124,7 @@ def _make_edit_modal(thread_id: int = 42, **field_overrides: str) -> main.EditMo
 @pytest.fixture(name="interaction")
 def interaction_fixture() -> MagicMock:
     interaction = MagicMock()
+    interaction.user.name = "tester"
     interaction.response.defer = AsyncMock()
     interaction.followup.send = AsyncMock()
     return interaction
@@ -268,3 +269,22 @@ def test_event_calendar_import_is_used_for_update_result() -> None:
     # Guard against the wordpress.UpdateResult shape drifting silently.
     result = UpdateResult(events={"site1": EventCalendar(id=1, url="https://example/1")}, failures={})
     assert result.events["site1"].id == 1
+
+
+@pytest.mark.asyncio
+async def test_edit_modal_credits_the_editor_not_the_author(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    """When someone other than the author edits a reservation, the edit notice names the
+    editor while the thread name and stored author stay the original author's."""
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+    interaction.user.name = "other_admin"
+
+    await _make_edit_modal().callback(interaction)
+
+    thread.send.assert_awaited_once_with("✏️ Réservation modifiée par other_admin.")
+    assert "other_admin" in thread.edit.await_args.kwargs["reason"]
+    assert "tester" in thread.edit.await_args.kwargs["name"]
+    assert reservation_store.save.await_args.kwargs["author_name"] == "tester"
