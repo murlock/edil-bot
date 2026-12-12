@@ -32,12 +32,15 @@ scripts/
 tests/           # pytest suite (test_db.py and test_backup_db.py need Docker)
 Dockerfile       # targets: dev, prod (default)
 docker-compose.yml       # dev stack: source mounted, auto-reload
-docker-compose.prod.yml  # production stack
+deploy/
+  docker-compose.yml  # production stack, runs the image published on GHCR
+  .env.sample              # copy to deploy/.env on the server
 ```
 
 ## Configuration
 
-Copy `.env.sample` to `.env` and fill it in.
+Copy `.env.sample` to `.env` and fill it in. For production, copy `deploy/.env.sample` to `deploy/.env`
+instead.
 
 | Variable | Required | Description |
 | --- | --- | --- |
@@ -79,11 +82,13 @@ non-root user without `uv`.
 
 ```sh
 make push       # build the prod image and push registry.murlock.org/edil-bot:latest
-make run-prod   # docker compose -f docker-compose.prod.yml up -d, then follow bot logs
+make run-prod   # docker compose -f deploy/docker-compose.yml up -d, then follow bot logs
 make backup-prod   # dump the database to /opt/edil-bot/backups
 ```
 
-`docker-compose.prod.yml` needs `DB_PASSWORD` and `DB_ROOT_PASSWORD` set in `.env`. MySQL data lives in
+The stack runs `ghcr.io/murlock/edil-bot:1.0.0`; set `BOT_IMAGE` in `deploy/.env` to run another version.
+
+`deploy/docker-compose.yml` needs `DB_PASSWORD` and `DB_ROOT_PASSWORD` set in `deploy/.env`. MySQL data lives in
 `/opt/edil-bot/mysql` and the MySQL port is not published on the host. The bot container runs with a
 read-only filesystem and all capabilities dropped.
 

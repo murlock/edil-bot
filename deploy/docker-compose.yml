@@ -1,12 +1,13 @@
-# Production stack: `docker compose -f docker-compose.prod.yml up -d`
+# Production stack: `docker compose up -d` from this folder.
 # Expects a `.env` next to this file (see .env.sample). Set DB_PASSWORD and
 # DB_ROOT_PASSWORD to real secrets; the stack refuses to start without them.
+
+# Fixed name, so the stack does not depend on the name of the folder it is started from.
+name: edil-bot
+
 services:
   bot:
-    image: ${BOT_IMAGE:-registry.murlock.org/edil-bot:latest}
-    build:
-      context: .
-      target: prod
+    image: ${BOT_IMAGE:-ghcr.io/murlock/edil-bot:1.0.0}
     env_file:
       - .env
     environment:

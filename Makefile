@@ -27,8 +27,8 @@ run:
 
 # Production stack (prod image, no source mount, MySQL not exposed on the host).
 run-prod:
-	docker compose -f docker-compose.prod.yml up -d
-	docker compose -f docker-compose.prod.yml logs -f bot
+	docker compose -f deploy/docker-compose.yml up -d
+	docker compose -f deploy/docker-compose.yml logs -f bot
 
 # Dump the production database to /opt/edil-bot/backups (see MYSQL.md).
 backup-prod:

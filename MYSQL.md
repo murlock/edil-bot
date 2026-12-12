@@ -1,7 +1,7 @@
 # MySQL backup and import
 
-Run every command on the production server, from the folder that contains `docker-compose.prod.yml`
-and `.env`. Your user must be allowed to run `docker`.
+Run every command on the production server, from the project folder. The stack is
+described by `deploy/docker-compose.yml` and reads its settings from `deploy/.env`. Your user must be allowed to run `docker`.
 
 ## First-time setup
 
@@ -28,7 +28,7 @@ exits with an error and deletes nothing.
 | `BACKUP_DIR` | `/opt/edil-bot/backups` | Where backups are written. |
 | `BACKUP_RETENTION_DAYS` | `14` | Delete backups older than this many days (at least 1). |
 
-Set them on the command line, not in `.env`:
+Set them on the command line, not in `deploy/.env`:
 
 ```sh
 BACKUP_RETENTION_DAYS=30 make backup-prod
@@ -66,14 +66,14 @@ or its disk, so copy them to another machine from time to time.
 2. Stop the bot, then save the current state in case you need to go back:
 
    ```sh
-   docker compose -f docker-compose.prod.yml stop bot
+   docker compose -f deploy/docker-compose.yml stop bot
    make backup-prod
    ```
 
 3. Import the file. Keep the single quotes: the password is read inside the container.
 
    ```sh
-   gunzip -c "$BACKUP" | docker compose -f docker-compose.prod.yml exec -T mysql \
+   gunzip -c "$BACKUP" | docker compose -f deploy/docker-compose.yml exec -T mysql \
      sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root "$MYSQL_DATABASE"'
    ```
 
@@ -84,33 +84,33 @@ or its disk, so copy them to another machine from time to time.
 
    ```sh
    echo 'SELECT COUNT(*), MAX(created_at) FROM reservations;' |
-     docker compose -f docker-compose.prod.yml exec -T mysql \
+     docker compose -f deploy/docker-compose.yml exec -T mysql \
      sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root "$MYSQL_DATABASE"'
    ```
 
 5. Start the bot again:
 
    ```sh
-   docker compose -f docker-compose.prod.yml start bot
+   docker compose -f deploy/docker-compose.yml start bot
    ```
 
 The import only touches the database. Discord threads and WordPress events are not changed.
 
 ## Restore on a new server
 
-1. Install Docker, then copy the project folder, its `.env` and the backup file to the server.
+1. Install Docker, then copy the project folder, its `deploy/.env` and the backup file to the server.
 2. Start only MySQL and wait until it is ready. The first start takes a while, and the container is
    reported as healthy before the setup is finished, so wait for a real connection:
 
    ```sh
-   docker compose -f docker-compose.prod.yml up -d mysql
-   until docker compose -f docker-compose.prod.yml exec -T mysql \
+   docker compose -f deploy/docker-compose.yml up -d mysql
+   until docker compose -f deploy/docker-compose.yml exec -T mysql \
      sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h 127.0.0.1 -u root -e "SELECT 1"' >/dev/null 2>&1
    do sleep 2; done
    ```
 
    If this is still waiting after a few minutes, press Ctrl+C and look at
-   `docker compose -f docker-compose.prod.yml logs mysql`.
+   `docker compose -f deploy/docker-compose.yml logs mysql`.
 
 3. Follow steps 1, 3 and 4 of [Import a backup](#import-a-backup).
 4. Start everything with `make run-prod`.

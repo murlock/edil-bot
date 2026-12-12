@@ -5,7 +5,7 @@ __pycache__
 .ruff_cache
 .git
 .github
-.env
-.env.*
-!.env.sample
+**/.env
+**/.env.*
+!**/.env.sample
 gitleaks.json
