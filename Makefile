@@ -43,9 +43,12 @@ gitleaks:
 precommit:
 	uv run pre-commit install
 
-upgrade:
+upgrade: outdated
 	uv lock --upgrade
 	uv sync --all-groups
+
+outdated:
+	uv tree --outdated --depth 1
 
 push:
 	docker build --target prod -t registry.murlock.org/edil-bot:latest .

@@ -36,7 +36,6 @@ def wordpress_fixture(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 def _make_thread() -> MagicMock:
     thread = MagicMock(spec=discord.Thread)
     thread.id = 42
-    thread.type = discord.ChannelType.public_thread
     thread.owner_id = BOT_USER_ID
     thread.edit = AsyncMock()
     thread.send = AsyncMock()
@@ -49,7 +48,6 @@ def _make_ctx(author: discord.User | discord.Member | MagicMock, thread: MagicMo
     ctx.author = author
     ctx.channel = thread
     ctx.bot = MagicMock()
-    ctx.bot.get_channel.return_value = thread
     ctx.bot.user.id = BOT_USER_ID
     ctx.response.send_message = AsyncMock()
     ctx.response.send_modal = AsyncMock()
@@ -176,6 +174,17 @@ async def test_annulation_refused_for_non_member() -> None:
     await main.cancel(ctx)
 
     _assert_only_refused(ctx)
+
+
+@pytest.mark.asyncio
+async def test_annulation_rejects_channel_that_is_not_a_thread(reservation_store: MagicMock) -> None:
+    ctx = _make_ctx(make_member(AUTHOR_ID), MagicMock(spec=discord.TextChannel))
+
+    await main.cancel(ctx)
+
+    ctx.response.send_message.assert_awaited_once()
+    assert "doit être utilisée dans un thread" in ctx.response.send_message.await_args.args[0]
+    reservation_store.delete.assert_not_called()
 
 
 # --- startup ----------------------------------------------------------------------------------

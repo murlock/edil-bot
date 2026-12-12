@@ -8,7 +8,7 @@ import dateparser
 import discord
 from dotenv import load_dotenv
 
-from .db import ReservationStore
+from .db import Reservation, ReservationStore
 from .forms import EventTypeView, MyView
 from .wordpress import CreateResult, WordpressMulti, load_sites_from_env
 
@@ -174,7 +174,7 @@ def get_channel() -> discord.ForumChannel | None:
     return forum
 
 
-class EventDetailsModal(discord.ui.Modal):
+class EventDetailsModal(discord.ui.Modal):  # pylint: disable=too-many-instance-attributes,abstract-method
     """Shared name/date/start/end/comment fields and validation for the creation and
     edit modals, which otherwise differ only in what their callback does with them."""
 
@@ -232,10 +232,7 @@ class EventDetailsModal(discord.ui.Modal):
                 today = datetime.date.today()
                 if not allow_past_date and reservation_date < today:
                     errors.append("La date doit être dans le futur.")
-                elif (
-                    MAX_RESERVATION_ADVANCE_DAYS > 0
-                    and (reservation_date - today).days > MAX_RESERVATION_ADVANCE_DAYS
-                ):
+                elif 0 < MAX_RESERVATION_ADVANCE_DAYS < (reservation_date - today).days:
                     errors.append(f"La date doit être dans les {MAX_RESERVATION_ADVANCE_DAYS} prochains jours.")
                 else:
                     self.parsed_date = reservation_date
@@ -253,13 +250,13 @@ class EventDetailsModal(discord.ui.Modal):
                 else:
                     self.start_time = start_time
                     self.end_time = end_time
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             logging.exception("An error occurred while processing the reservation.")
             errors.append("Une erreur est survenue, merci de contacter un administrateur.")
         return errors
 
 
-class ReservationModal(EventDetailsModal):
+class ReservationModal(EventDetailsModal):  # pylint: disable=abstract-method
     def __init__(self, author: str, author_id: int, event_type: str, **kwargs: str | None) -> None:
         super().__init__(title="Reservation à l'EDIL", **kwargs)
         self.author = author
@@ -433,19 +430,21 @@ async def _save_or_rollback(
 ) -> None:
     try:
         await reservations.save(
-            thread_id=thread.id,
-            author_id=modal.author_id,
-            author_name=modal.author,
-            event_title=modal.name.value or "Reservation",
-            event_type=modal.event_type,
-            event_date=modal.parsed_date,
-            start_time=modal.start_time,
-            end_time=modal.end_time,
-            comment=modal.comment.value or "",
+            thread.id,
+            Reservation(
+                author_id=modal.author_id,
+                author_name=modal.author,
+                event_title=modal.name.value or "Reservation",
+                event_type=modal.event_type,
+                event_date=modal.parsed_date,
+                start_time=modal.start_time,
+                end_time=modal.end_time,
+                comment=modal.comment.value or "",
+            ),
         )
         for site_key, event in result.events.items():
             await reservations.save_event(thread_id=thread.id, site_key=site_key, event_id=event.id)
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
         logging.exception(
             "Failed to persist reservation for thread %s; rolling back WordPress event(s) %s.",
             thread.id,
@@ -493,31 +492,10 @@ async def reserve(
 async def cancel(ctx: discord.ApplicationContext) -> None:
     if await reject_if_not_allowed(ctx):
         return
-    if ctx.channel is None:
-        await ctx.response.send_message(
-            "Pas de channel !",
-            ephemeral=True,
-        )
-        return
-    if ctx.channel.type != discord.ChannelType.public_thread:
-        await ctx.response.send_message(
-            "Pas le bon type de channel !",
-            ephemeral=True,
-        )
-        logging.error("Channel is not a forum channel.")
-        return
-    logging.info("%s %s", ctx.channel.id, ctx.channel.type)
-    thread = ctx.bot.get_channel(ctx.channel.id)
-    if thread is None:
-        await ctx.response.send_message(
-            "Element non trouvé !",
-            ephemeral=True,
-        )
-        return
+    thread = ctx.channel
     if not isinstance(thread, discord.Thread):
         await ctx.response.send_message(
-            "Ce n'est pas un thread !",
-            ephemeral=True,
+            "Cette commande doit être utilisée dans un thread de réservation !", ephemeral=True
         )
         return
     if ctx.bot.user is None:
@@ -570,7 +548,7 @@ async def tag_autocomplete(ctx: discord.AutocompleteContext) -> list[str]:
     return [tag.name for tag in thread.parent.available_tags if ctx.value.lower() in tag.name.lower()]
 
 
-class EditModal(EventDetailsModal):
+class EditModal(EventDetailsModal):  # pylint: disable=abstract-method
     """Lets the author/an admin update the name/date/start/end/comment of an existing
     reservation. The event type is kept as-is: changing it would mean re-picking a
     thread tag/category, which isn't part of what this command edits."""
@@ -625,15 +603,17 @@ class EditModal(EventDetailsModal):
         failures = await self._sync_wordpress_event(thread, date_str)
 
         await reservations.save(
-            thread_id=self.thread_id,
-            author_id=self.author_id,
-            author_name=self.author,
-            event_title=self.name.value or "Reservation",
-            event_type=self.event_type,
-            event_date=self.parsed_date,
-            start_time=self.start_time,
-            end_time=self.end_time,
-            comment=self.comment.value or "",
+            self.thread_id,
+            Reservation(
+                author_id=self.author_id,
+                author_name=self.author,
+                event_title=self.name.value or "Reservation",
+                event_type=self.event_type,
+                event_date=self.parsed_date,
+                start_time=self.start_time,
+                end_time=self.end_time,
+                comment=self.comment.value or "",
+            ),
         )
 
         await interaction.followup.send("Réservation mise à jour.", ephemeral=True)
@@ -752,7 +732,6 @@ async def tag(ctx: discord.ApplicationContext, nom: str) -> None:
     applied_tags = thread.applied_tags
     if forum_tag in applied_tags:
         await ctx.response.send_message(f"Le tag « {nom} » est déjà ajouté.", ephemeral=True)
-        # TODO on doit enlever le tag
         return
     if len(applied_tags) >= MAX_APPLIED_TAGS:
         await ctx.response.send_message(

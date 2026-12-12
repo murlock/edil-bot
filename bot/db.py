@@ -19,7 +19,7 @@ def _to_time(value: datetime.timedelta | datetime.time | None) -> datetime.time 
 
 
 @dataclass
-class Reservation:
+class Reservation:  # pylint: disable=too-many-instance-attributes
     author_id: int
     author_name: str
     event_title: str
@@ -162,18 +162,7 @@ class ReservationStore:
             self._pool = pool
             return pool
 
-    async def save(
-        self,
-        thread_id: int,
-        author_id: int,
-        author_name: str,
-        event_title: str,
-        event_type: str,
-        event_date: datetime.date | None,
-        start_time: datetime.time | None,
-        end_time: datetime.time | None,
-        comment: str,
-    ) -> None:
+    async def save(self, thread_id: int, reservation: Reservation) -> None:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             async with conn.cursor() as cur:
@@ -196,14 +185,14 @@ class ReservationStore:
                     """,
                     (
                         thread_id,
-                        author_id,
-                        author_name,
-                        event_title,
-                        event_type,
-                        event_date,
-                        start_time,
-                        end_time,
-                        comment,
+                        reservation.author_id,
+                        reservation.author_name,
+                        reservation.event_title,
+                        reservation.event_type,
+                        reservation.event_date,
+                        reservation.start_time,
+                        reservation.end_time,
+                        reservation.comment,
                     ),
                 )
 

@@ -55,8 +55,9 @@ class Wordpress:
             url=data["url"],
         )
 
-    async def create_calendar_event(
+    async def create_calendar_event(  # pylint: disable=too-many-arguments
         self,
+        *,
         title: str,  # required
         start_date: str,
         end_date: str,

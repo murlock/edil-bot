@@ -155,7 +155,7 @@ async def test_edit_modal_accepts_a_reservation_that_already_started(
 
     interaction.followup.send.assert_awaited_once_with("Réservation mise à jour.", ephemeral=True)
     reservation_store.save.assert_awaited_once()
-    assert reservation_store.save.await_args.kwargs["event_date"] == yesterday
+    assert reservation_store.save.await_args.args[1].event_date == yesterday
 
 
 @pytest.mark.asyncio
@@ -172,8 +172,8 @@ async def test_edit_modal_renames_thread_and_saves(
     thread.edit.assert_awaited_once()
     assert thread.edit.await_args.kwargs["name"].startswith("[Jeu Libre]")
     reservation_store.save.assert_awaited_once()
-    assert reservation_store.save.await_args.kwargs["event_title"] == "Nouveau titre"
-    assert reservation_store.save.await_args.kwargs["comment"] == "Nouveau commentaire"
+    assert reservation_store.save.await_args.args[1].event_title == "Nouveau titre"
+    assert reservation_store.save.await_args.args[1].comment == "Nouveau commentaire"
     thread.send.assert_awaited_once()
 
 
@@ -287,4 +287,4 @@ async def test_edit_modal_credits_the_editor_not_the_author(
     thread.send.assert_awaited_once_with("✏️ Réservation modifiée par other_admin.")
     assert "other_admin" in thread.edit.await_args.kwargs["reason"]
     assert "tester" in thread.edit.await_args.kwargs["name"]
-    assert reservation_store.save.await_args.kwargs["author_name"] == "tester"
+    assert reservation_store.save.await_args.args[1].author_name == "tester"
