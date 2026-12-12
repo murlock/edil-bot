@@ -9,7 +9,7 @@ import discord
 from dotenv import load_dotenv
 
 from .db import Reservation, ReservationStore
-from .forms import EventTypeView, MyView
+from .forms import EventTypeView, MyView, ReservationParams
 from .wordpress import CreateResult, WordpressMulti, load_sites_from_env
 
 logging.basicConfig(level=logging.INFO)
@@ -147,6 +147,9 @@ async def on_ready() -> None:
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
 async def hello(ctx: discord.ApplicationContext) -> None:
+    if ctx.channel is None:
+        await ctx.response.send_message("Pas de channel !", ephemeral=True)
+        return
     guild_name = ctx.guild.name if ctx.guild else "DM"
     await ctx.response.send_message(
         f"Hello {ctx.author.name}! in {guild_name} {ctx.channel.type}!",
@@ -360,7 +363,7 @@ async def _send_validation_errors(
     logging.error("Errors: %s", ",".join(errors))
     # Créer un View avec un bouton pour réessayer
     # view.add_item(retry_button)
-    params = {
+    params: ReservationParams = {
         "author": modal.author,
         "author_id": modal.author_id,
         "event_type": modal.event_type,
@@ -711,7 +714,7 @@ async def edit(ctx: discord.ApplicationContext) -> None:
     description="Ajoute un tag à la réservation",
     guild_ids=GUILD_IDS,
 )
-@discord.option("nom", str, description="Tag à ajouter", autocomplete=tag_autocomplete)
+@discord.option("nom", str, description="Tag à ajouter", autocomplete=tag_autocomplete)  # type: ignore[untyped-decorator]  # py-cord
 async def tag(ctx: discord.ApplicationContext, nom: str) -> None:
     if await reject_if_not_allowed(ctx):
         return

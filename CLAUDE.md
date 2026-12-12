@@ -12,7 +12,7 @@ uv run pylint <file1.py> [...]        # style and design checks
 uv run pytest path/to/test_file.py    # run tests
 ```
 
-Use `make check` / `make mypy` / `make pylint` / `make tests` where they exist.
+Use `make check` / `make mypy` / `make linters` / `make tests` where they exist.
 
 ## Compatibility
 

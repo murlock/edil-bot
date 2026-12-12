@@ -3,17 +3,19 @@ VENV_DIR := .venv
 install:
 	uv venv $(VENV_DIR)
 
-check: uvx pylint
+check: uvx linters
 
 uvx:
 	uvx ruff format bot/ tests/
 	uvx ruff check bot/ tests/
 
 mypy:
-	uv run mypy bot/ tests/ $(ARGS)
+	uv run mypy bot/ tests/ scripts/ $(ARGS)
 
 pylint:
 	uv run pylint bot/ tests/
+
+linters: mypy pylint
 
 run-all:
 	docker compose build
@@ -25,20 +27,11 @@ run:
 	docker compose up --force-recreate -d bot
 	docker compose logs -f
 
-# Production stack (prod image, no source mount, MySQL not exposed on the host).
-run-prod:
-	docker compose -f deploy/docker-compose.yml up -d
-	docker compose -f deploy/docker-compose.yml logs -f bot
-
-# Dump the production database to /opt/edil-bot/backups (see MYSQL.md).
-backup-prod:
-	./scripts/backup_db.sh
-
 clean:
 	rm -rf $(VENV_DIR)
 
-gitleaks:
-	gitleaks detect --report-path gitleaks.json -v
+betterleaks:
+	betterleaks git -v -c .betterleaks.toml $(ARGS)
 
 precommit:
 	uv run pre-commit install
@@ -61,7 +54,7 @@ tests:
 	uv run pytest tests/ --ignore=tests/test_db.py --ignore=tests/test_backup_db.py $(ARGS)
 
 # Full run: all tests, including tests/test_db.py and tests/test_backup_db.py, which start
-# throwaway MySQL 8.4 containers (requires a running Docker daemon). -rs prints skip reasons.
+# throwaway MySQL containers (requires a running Docker daemon).
 tests-db:
 	uv run pytest tests/ $(ARGS)
 

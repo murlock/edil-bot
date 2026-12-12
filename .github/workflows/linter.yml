@@ -19,7 +19,7 @@ jobs:
               uses: astral-sh/setup-uv@v5
               with:
                   # Install a specific version of uv.
-                  version: "0.6.14"
+                  version: "0.12.9"
 
             - name: "Set up Python"
               uses: actions/setup-python@v5
@@ -29,10 +29,29 @@ jobs:
             - name: Run linters
               run: |
                 make check
-                make mypy
 
-            # tests/test_db.py starts its own MySQL container through Testcontainers
-            # (Docker is available on GitHub-hosted Ubuntu runners).
             - name: Run test
               run: |
                 make tests-db
+
+    secrets:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v4
+              with:
+                  # betterleaks scans the commits, so it needs the full history.
+                  fetch-depth: 0
+
+            # Installs the version set in mise.toml.
+            - name: Install betterleaks
+              uses: jdx/mise-action@v5
+              with:
+                  install_args: betterleaks
+
+            # CI logs may be public: never print the secrets that are found.
+            - name: Scan for secrets
+              run: make betterleaks ARGS=--redact

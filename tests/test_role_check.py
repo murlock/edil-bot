@@ -8,6 +8,7 @@ import discord
 import pytest
 
 from bot import main
+from bot.forms import EventTypeView
 from tests.factories import make_member, make_reservation
 
 AUTHOR_ID = 111
@@ -110,7 +111,7 @@ async def test_ouverture_shows_event_type_choice_with_role() -> None:
     await main.reserve(ctx)
 
     ctx.response.send_message.assert_awaited_once()
-    assert isinstance(ctx.response.send_message.await_args.kwargs["view"], main.EventTypeView)
+    assert isinstance(ctx.response.send_message.await_args.kwargs["view"], EventTypeView)
 
 
 # --- /edit ------------------------------------------------------------------------------------

@@ -68,8 +68,8 @@ make run               # rebuild and restart only the bot
 Checks:
 
 ```sh
-make check      # ruff format + ruff check + pylint
-make mypy
+make check      # ruff format + ruff check + mypy + pylint
+make linters    # mypy + pylint
 make tests      # all tests except the DB integration tests
 make tests-db   # full suite, starts a throwaway MySQL 8.4 container (needs Docker)
 make wp-smoke ARGS="--site site1"   # create then delete a real WordPress event

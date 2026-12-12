@@ -1,10 +1,27 @@
+from collections.abc import Callable
+from typing import TypedDict
+
 import discord
 
 EVENT_TYPES = ["Jeu Libre", "Jeu Organisé", "Tournoi"]
 
+# The modal classes live in bot.main, which imports this module.
+ModalFactory = Callable[..., discord.ui.Modal]
+
+
+class ReservationParams(TypedDict):
+    author: str
+    author_id: int
+    event_type: str
+    name: str | None
+    date: str | None
+    start: str | None
+    end: str | None
+    comment: str | None
+
 
 class EventTypeSelect(discord.ui.Select):
-    def __init__(self, author: str, author_id: int, modal_cls):
+    def __init__(self, author: str, author_id: int, modal_cls: ModalFactory) -> None:
         options = [discord.SelectOption(label=event_type) for event_type in EVENT_TYPES]
         super().__init__(placeholder="Type d'évènement", options=options)
         self.author = author
@@ -25,20 +42,22 @@ class EventTypeSelect(discord.ui.Select):
 
 
 class EventTypeView(discord.ui.View):
-    def __init__(self, author: str, author_id: int, modal_cls):
+    def __init__(self, author: str, author_id: int, modal_cls: ModalFactory) -> None:
         super().__init__()
         self.add_item(EventTypeSelect(author, author_id, modal_cls))
 
 
 class MyView(discord.ui.View):
-    def __init__(self, params, modal):
+    def __init__(self, params: ReservationParams, modal: ModalFactory) -> None:
         super().__init__()
         self.params = params
         self.modal = modal
 
     # view = discord.ui.View()
     @discord.ui.button(label="Corriger les données", style=discord.ButtonStyle.primary)
-    async def retry_button(self, _button, interaction: discord.Interaction):
+    async def retry_button(
+        self, _button: "discord.ui.Button[MyView]", interaction: discord.Interaction
+    ) -> None:
         # Créer une nouvelle modal
         new_modal = self.modal(
             author=self.params["author"],

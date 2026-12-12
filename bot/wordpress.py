@@ -144,7 +144,7 @@ class Wordpress:
             async with session.delete(url) as response:
                 if response.status == 200:
                     logger.info("Deleted calendar event id=%s on %s", event_id, self.url)
-                    return await response.json()
+                    return
                 body = await response.text()
                 logger.error(
                     "Failed to delete event id=%s on %s: HTTP %s DELETE %s\nresponse body: %s",
@@ -331,7 +331,7 @@ def load_sites_from_env(verbose: bool | None = None) -> WordpressMulti:
     return WordpressMulti(sites=sites, venues=venues)
 
 
-async def main():
+async def main() -> None:
     dotenv.load_dotenv(verbose=True)
     url = os.getenv("WP_URL", "")
     username = os.getenv("WP_USERNAME", "")

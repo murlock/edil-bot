@@ -18,11 +18,19 @@ repos:
       - id: ruff-check
         args: [--fix]  # Automatically fix issues
       - id: ruff-format
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: 'v1.15.0'
+  - repo: local
     hooks:
+      # Use the project's own mypy and dependencies: an isolated hook environment lacks
+      # py-cord and pytest, which strict mode needs to resolve their decorators.
       - id: mypy
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.24.3
-    hooks:
-      - id: gitleaks
+        name: mypy
+        entry: uv run mypy bot/ tests/ scripts/
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: betterleaks
+        name: betterleaks
+        # --staged: without it, betterleaks only scans existing commits.
+        entry: betterleaks git --pre-commit --staged --redact -v -c .betterleaks.toml
+        language: system
+        pass_filenames: false

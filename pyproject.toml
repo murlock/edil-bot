@@ -39,7 +39,8 @@ pythonpath = ["."]
 asyncio_mode = "auto"
 
 [tool.mypy]
-# strict = true
+strict = true
+untyped_calls_exclude = ["discord"]  # py-cord is only partially typed
 
 [[tool.mypy.overrides]]
 module = "aiomysql.*"
