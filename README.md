@@ -28,7 +28,8 @@ bot/
   wordpress.py   # WordPress REST client, multi-site
 scripts/
   wp_event_tool.py  # manual WordPress create/delete smoke test, no Discord
-tests/           # pytest suite (test_db.py uses a MySQL Testcontainer)
+  backup_db.sh      # production database backup (make backup-prod)
+tests/           # pytest suite (test_db.py and test_backup_db.py need Docker)
 Dockerfile       # targets: dev, prod (default)
 docker-compose.yml       # dev stack: source mounted, auto-reload
 docker-compose.prod.yml  # production stack
@@ -79,11 +80,14 @@ non-root user without `uv`.
 ```sh
 make push       # build the prod image and push registry.murlock.org/edil-bot:latest
 make run-prod   # docker compose -f docker-compose.prod.yml up -d, then follow bot logs
+make backup-prod   # dump the database to /opt/edil-bot/backups
 ```
 
 `docker-compose.prod.yml` needs `DB_PASSWORD` and `DB_ROOT_PASSWORD` set in `.env`. MySQL data lives in
 `/opt/edil-bot/mysql` and the MySQL port is not published on the host. The bot container runs with a
 read-only filesystem and all capabilities dropped.
+
+See [MYSQL.md](MYSQL.md) for the daily backup setup and how to import a backup.
 
 CI (`.github/workflows/`) runs lint, mypy and the full test suite, and publishes images to GHCR on
 pushes to `main` and on `v*.*.*` tags.

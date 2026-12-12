@@ -30,6 +30,10 @@ run-prod:
 	docker compose -f docker-compose.prod.yml up -d
 	docker compose -f docker-compose.prod.yml logs -f bot
 
+# Dump the production database to /opt/edil-bot/backups (see MYSQL.md).
+backup-prod:
+	./scripts/backup_db.sh
+
 clean:
 	rm -rf $(VENV_DIR)
 
@@ -51,10 +55,10 @@ push:
 
 # Quick run: everything except the DB integration tests (no Docker needed).
 tests:
-	uv run pytest tests/ --ignore=tests/test_db.py $(ARGS)
+	uv run pytest tests/ --ignore=tests/test_db.py --ignore=tests/test_backup_db.py $(ARGS)
 
-# Full run: all tests, including tests/test_db.py, which starts a throwaway MySQL 8.4
-# container through Testcontainers (requires a running Docker daemon). -rs prints skip reasons.
+# Full run: all tests, including tests/test_db.py and tests/test_backup_db.py, which start
+# throwaway MySQL 8.4 containers (requires a running Docker daemon). -rs prints skip reasons.
 tests-db:
 	uv run pytest tests/ $(ARGS)
 
