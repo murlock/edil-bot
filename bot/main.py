@@ -13,7 +13,7 @@ from .db import Reservation, ReservationStore
 from .formatting import format_day, format_time
 from .forms import EventTypeView, MyView, OverlapView, ReservationParams
 from .overlaps import find_overlaps, format_overlap_message
-from .reminders import TIMEZONE, WAKE_UP_TIME, wake_up_quiet_threads
+from .reminders import TIMEZONE, WAKE_UP_TIME, wake_up_upcoming_threads
 from .wordpress import CreateResult, WordpressMulti, load_sites_from_env
 
 logging.basicConfig(level=logging.INFO)
@@ -112,10 +112,10 @@ reservations: ReservationStore = ReservationStore(
 
 @tasks.loop(time=WAKE_UP_TIME)
 async def wake_up_threads() -> None:
-    """Every day at 13:00 (Paris), bump the quiet threads of upcoming events."""
+    """Every day at 13:00 (Paris), bump the threads of the events taking place in 7 days."""
     # An exception escaping a py-cord loop stops it until the bot restarts.
     try:
-        await wake_up_quiet_threads(bot, reservations, EVENTS_CHANNEL_ID, datetime.datetime.now(TIMEZONE))
+        await wake_up_upcoming_threads(bot, reservations, EVENTS_CHANNEL_ID, datetime.datetime.now(TIMEZONE))
     except Exception:  # pylint: disable=broad-exception-caught
         logging.exception("The daily thread wake-up failed; will retry tomorrow.")
 

@@ -12,11 +12,9 @@ FORUM_ID = 500
 THREAD_ID = 42
 NOW = datetime.datetime(2026, 12, 13, 13, 0, tzinfo=reminders.TIMEZONE)
 TODAY = NOW.date()
-QUIET = datetime.timedelta(days=14)
 
 
 def _make_thread(
-    quiet_for: datetime.timedelta = QUIET,
     *,
     thread_id: int = THREAD_ID,
     parent_id: int = FORUM_ID,
@@ -28,7 +26,7 @@ def _make_thread(
     thread.parent_id = parent_id
     thread.locked = locked
     thread.archived = archived
-    thread.last_message_id = discord.utils.time_snowflake(NOW - quiet_for)
+    thread.last_message_id = discord.utils.time_snowflake(NOW - datetime.timedelta(days=30))
     thread.send = AsyncMock()
     return thread
 
@@ -47,20 +45,20 @@ def _make_store(found: dict[int, Reservation]) -> MagicMock:
 
 
 def _upcoming(**overrides: object) -> Reservation:
-    return make_reservation(1, **{"event_date": TODAY + datetime.timedelta(days=6), **overrides})
+    return make_reservation(1, **{"event_date": TODAY + datetime.timedelta(days=7), **overrides})
 
 
 async def _run(thread: MagicMock, reservation: Reservation | None = None) -> None:
     store = _make_store({thread.id: reservation or _upcoming()})
-    await reminders.wake_up_quiet_threads(_make_client(thread), store, FORUM_ID, NOW)
+    await reminders.wake_up_upcoming_threads(_make_client(thread), store, FORUM_ID, NOW)
 
 
-async def test_posts_event_details_in_quiet_thread() -> None:
+async def test_posts_event_details_in_thread() -> None:
     thread = _make_thread()
     await _run(thread, _upcoming(event_title="Soirée Catan", end_time=datetime.time(12, 30)))
     thread.send.assert_awaited_once()
     assert thread.send.await_args.args[0] == (
-        "👋 L'ouverture « Soirée Catan » approche : samedi 19 décembre, 10h - 12h30. Qui vient ?"
+        "👋 L'ouverture « Soirée Catan » approche : dimanche 20 décembre, 10h - 12h30. Qui vient ?"
     )
 
 
@@ -70,10 +68,10 @@ async def test_reminder_never_mentions_anyone() -> None:
     assert thread.send.await_args.kwargs["allowed_mentions"].to_dict() == {"parse": []}
 
 
-async def test_reads_events_from_today_to_seven_days_ahead() -> None:
+async def test_reads_only_events_exactly_seven_days_ahead() -> None:
     store = _make_store({})
-    await reminders.wake_up_quiet_threads(_make_client(), store, FORUM_ID, NOW)
-    store.list_between.assert_awaited_once_with(TODAY, datetime.date(2026, 12, 20))
+    await reminders.wake_up_upcoming_threads(_make_client(), store, FORUM_ID, NOW)
+    store.list_between.assert_awaited_once_with(datetime.date(2026, 12, 20), datetime.date(2026, 12, 20))
 
 
 async def test_archived_thread_is_woken_up() -> None:
@@ -82,16 +80,9 @@ async def test_archived_thread_is_woken_up() -> None:
     thread.send.assert_awaited_once()
 
 
-async def test_thread_active_less_than_two_weeks_ago_is_left_alone() -> None:
-    thread = _make_thread(QUIET - datetime.timedelta(minutes=1))
-    await _run(thread)
-    thread.send.assert_not_awaited()
-
-
-async def test_thread_without_last_message_uses_its_creation_date() -> None:
-    created_at = NOW - datetime.timedelta(days=30)
-    thread = _make_thread(thread_id=discord.utils.time_snowflake(created_at))
-    thread.last_message_id = None
+async def test_recently_active_thread_is_woken_up_too() -> None:
+    thread = _make_thread()
+    thread.last_message_id = discord.utils.time_snowflake(NOW - datetime.timedelta(minutes=1))
     await _run(thread)
     thread.send.assert_awaited_once()
 
@@ -108,23 +99,15 @@ async def test_thread_of_another_channel_is_skipped() -> None:
     thread.send.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("start_hour", "posts"), [(12, 0), (13, 0), (14, 1)])
-async def test_event_of_today_is_announced_only_before_it_starts(start_hour: int, posts: int) -> None:
-    thread = _make_thread()
-    await _run(
-        thread,
-        _upcoming(event_date=TODAY, start_time=datetime.time(start_hour), end_time=datetime.time(20)),
-    )
-    assert thread.send.await_count == posts
-
-
 @pytest.mark.parametrize("status", [404, 403, 500])
 async def test_unreachable_thread_does_not_block_the_next_one(status: int) -> None:
     response = MagicMock(status=status, reason="error")
     error = discord.NotFound if status == 404 else discord.HTTPException
     thread = _make_thread(thread_id=43)
     store = _make_store({THREAD_ID: _upcoming(), 43: _upcoming()})
-    await reminders.wake_up_quiet_threads(_make_client(error(response, "error"), thread), store, FORUM_ID, NOW)
+    await reminders.wake_up_upcoming_threads(
+        _make_client(error(response, "error"), thread), store, FORUM_ID, NOW
+    )
     thread.send.assert_awaited_once()
 
 
@@ -133,7 +116,7 @@ async def test_failed_post_does_not_block_the_next_one() -> None:
     broken.send.side_effect = discord.HTTPException(MagicMock(status=500, reason="error"), "error")
     thread = _make_thread(thread_id=43)
     store = _make_store({THREAD_ID: _upcoming(), 43: _upcoming()})
-    await reminders.wake_up_quiet_threads(_make_client(broken, thread), store, FORUM_ID, NOW)
+    await reminders.wake_up_upcoming_threads(_make_client(broken, thread), store, FORUM_ID, NOW)
     thread.send.assert_awaited_once()
 
 
