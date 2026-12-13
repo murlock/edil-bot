@@ -18,6 +18,16 @@ Built with [py-cord](https://pycord.dev/), `aiohttp`, `aiomysql` and `dateparser
 
 "Permanents" are members holding the role `ROLE_ALLOWED_ID`.
 
+## Overlapping events
+
+When `/ouverture`, or an `/edit` that changes the date or times, targets a slot already taken by another event,
+nothing is saved. The bot replies privately with the details of the existing event(s) and a link to their thread,
+so that the organisers can talk first, and two buttons: change the request, or save it anyway. The buttons work
+for 24 hours, or until the bot restarts.
+
+All event types count; back-to-back events do not overlap. Only events stored by the bot are checked, not those
+created directly in WordPress.
+
 ## Daily thread wake-up
 
 Every day at 13:00 (Europe/Paris), the bot posts a reminder in each reservation thread whose event takes
@@ -29,6 +39,7 @@ moves it to the top of the forum when the forum is sorted by recent activity. Lo
 ```
 bot/
   main.py        # bot, slash commands, modals, entry point (python -m bot.main)
+  overlaps.py    # detection of events on an already taken slot
   reminders.py   # daily wake-up of quiet threads
   formatting.py  # French date/time formatting
   forms.py       # Discord views / form helpers

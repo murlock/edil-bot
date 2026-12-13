@@ -11,7 +11,8 @@ from dotenv import load_dotenv
 
 from .db import Reservation, ReservationStore
 from .formatting import format_day, format_time
-from .forms import EventTypeView, MyView, ReservationParams
+from .forms import EventTypeView, MyView, OverlapView, ReservationParams
+from .overlaps import find_overlaps, format_overlap_message
 from .reminders import TIMEZONE, WAKE_UP_TIME, wake_up_quiet_threads
 from .wordpress import CreateResult, WordpressMulti, load_sites_from_env
 
@@ -248,6 +249,17 @@ class EventDetailsModal(discord.ui.Modal):  # pylint: disable=too-many-instance-
             errors.append("Une erreur est survenue, merci de contacter un administrateur.")
         return errors
 
+    def field_values(self) -> dict[str, str | None]:
+        """The submitted values, to reopen the form already filled. The date is the parsed one:
+        "demain" would mean another day if the form is reopened after midnight."""
+        return {
+            "name": self.name.value,
+            "date": self.parsed_date.isoformat() if self.parsed_date else self.date.value,
+            "start": self.start.value,
+            "end": self.end.value,
+            "comment": self.comment.value,
+        }
+
 
 class ReservationModal(EventDetailsModal):  # pylint: disable=abstract-method
     def __init__(self, author: str, author_id: int, event_type: str, **kwargs: str | None) -> None:
@@ -265,11 +277,29 @@ class ReservationModal(EventDetailsModal):  # pylint: disable=abstract-method
         if errors:
             await _send_validation_errors(interaction, errors, self)
             return
+        await self._submit(interaction, force=False)
+
+    def _reopen(self) -> "ReservationModal":
+        return ReservationModal(self.author, self.author_id, self.event_type, **self.field_values())
+
+    async def _force(self, interaction: discord.Interaction) -> None:
+        await self._submit(interaction, force=True)
+
+    async def _submit(self, interaction: discord.Interaction, *, force: bool) -> None:
+        """Publish the validated event, unless it overlaps another one and `force` is False."""
+        assert self.parsed_date is not None
+        assert self.start_time is not None
+        assert self.end_time is not None
 
         # Check the DB before publishing anything: otherwise we would create the forum
         # thread and the WordPress events only to roll them back in _save_or_rollback.
         try:
             await reservations.ping()
+            overlaps = (
+                {}
+                if force
+                else await find_overlaps(reservations, self.parsed_date, self.start_time, self.end_time)
+            )
         except Exception:  # pylint: disable=broad-exception-caught
             logging.exception("Database unavailable; refusing reservation from %s.", self.author)
             await interaction.followup.send(
@@ -277,10 +307,12 @@ class ReservationModal(EventDetailsModal):  # pylint: disable=abstract-method
                 ephemeral=True,
             )
             return
+        if overlaps:
+            await _send_overlap_warning(
+                interaction, overlaps, OverlapView(self._reopen, self._force, "Créer quand même")
+            )
+            return
 
-        assert self.parsed_date is not None
-        assert self.start_time is not None
-        assert self.end_time is not None
         date_str = self.parsed_date.isoformat()
         thread_name = format_thread_name(
             self.parsed_date, self.start_time, self.end_time, self.author, self.event_type
@@ -369,6 +401,15 @@ async def _send_validation_errors(
         f"Données invalides :\n{error_list}\nVeuillez cliquer pour corriger.",
         view=MyView(params, modal=ReservationModal),
         ephemeral=True,
+    )
+
+
+async def _send_overlap_warning(
+    interaction: discord.Interaction, overlaps: dict[int, Reservation], view: OverlapView
+) -> None:
+    logging.info("Request overlaps the event(s) of thread(s) %s; asking for confirmation.", list(overlaps))
+    await interaction.followup.send(
+        format_overlap_message(overlaps, interaction.guild_id), view=view, ephemeral=True
     )
 
 
@@ -568,6 +609,39 @@ class EditModal(EventDetailsModal):  # pylint: disable=abstract-method
             )
             return
 
+        try:
+            overlaps = await self._find_new_overlaps()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logging.exception("Database unavailable; refusing edit of thread %s.", self.thread_id)
+            await interaction.followup.send(
+                "⚠️ La modification est temporairement indisponible. Merci de réessayer dans quelques minutes.",
+                ephemeral=True,
+            )
+            return
+        if overlaps:
+            await _send_overlap_warning(
+                interaction, overlaps, OverlapView(self._reopen, self._apply, "Enregistrer quand même")
+            )
+            return
+        await self._apply(interaction)
+
+    def _reopen(self) -> "EditModal":
+        return EditModal(self.thread_id, self.author, self.author_id, self.event_type, **self.field_values())
+
+    async def _find_new_overlaps(self) -> dict[int, Reservation]:
+        """Overlaps of the edited slot, or nothing when the date and times are unchanged: fixing the
+        title of an event must not warn again about an overlap that was already accepted."""
+        assert self.parsed_date is not None
+        assert self.start_time is not None
+        assert self.end_time is not None
+        current = await reservations.get(self.thread_id)
+        new_slot = (self.parsed_date, self.start_time, self.end_time)
+        if current and (current.event_date, current.start_time, current.end_time) == new_slot:
+            return {}
+        return await find_overlaps(reservations, *new_slot, exclude_thread_id=self.thread_id)
+
+    async def _apply(self, interaction: discord.Interaction) -> None:
+        """Save the validated edit and update the thread and the WordPress events."""
         assert self.parsed_date is not None
         assert self.start_time is not None
         assert self.end_time is not None
