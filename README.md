@@ -18,11 +18,19 @@ Built with [py-cord](https://pycord.dev/), `aiohttp`, `aiomysql` and `dateparser
 
 "Permanents" are members holding the role `ROLE_ALLOWED_ID`.
 
+## Daily thread wake-up
+
+Every day at 13:00 (Europe/Paris), the bot posts a reminder in each reservation thread whose event takes
+place within 7 days and that had no message for 14 days. This reopens the thread if Discord archived it, and
+moves it to the top of the forum when the forum is sorted by recent activity. Locked threads are skipped.
+
 ## Project structure
 
 ```
 bot/
   main.py        # bot, slash commands, modals, entry point (python -m bot.main)
+  reminders.py   # daily wake-up of quiet threads
+  formatting.py  # French date/time formatting
   forms.py       # Discord views / form helpers
   db.py          # MySQL reservation store (schema is created/migrated at startup)
   wordpress.py   # WordPress REST client, multi-site

@@ -6,10 +6,13 @@ import sys
 
 import dateparser
 import discord
+from discord.ext import tasks
 from dotenv import load_dotenv
 
 from .db import Reservation, ReservationStore
+from .formatting import format_day, format_time
 from .forms import EventTypeView, MyView, ReservationParams
+from .reminders import TIMEZONE, WAKE_UP_TIME, wake_up_quiet_threads
 from .wordpress import CreateResult, WordpressMulti, load_sites_from_env
 
 logging.basicConfig(level=logging.INFO)
@@ -49,22 +52,6 @@ MAX_APPLIED_TAGS = 5
 # "14" as a day-of-month or "14h" as the current time instead of an hour.
 TIME_INPUT_RE = re.compile(r"^\s*([01]?\d|2[0-3])\s*(?:[:hH]\s*([0-5]\d)?)?\s*$")
 
-FRENCH_WEEKDAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
-FRENCH_MONTHS = [
-    "janvier",
-    "février",
-    "mars",
-    "avril",
-    "mai",
-    "juin",
-    "juillet",
-    "août",
-    "septembre",
-    "octobre",
-    "novembre",
-    "décembre",
-]
-
 
 def parse_time_input(value: str) -> datetime.time | None:
     match = TIME_INPUT_RE.match(value)
@@ -90,20 +77,10 @@ async def reject_if_not_allowed(ctx: discord.ApplicationContext) -> bool:
     return True
 
 
-def format_time(time: datetime.time) -> str:
-    if time.minute == 0:
-        return f"{time.hour}h"
-    return f"{time.hour}h{time.minute:02d}"
-
-
 def format_thread_name(
     date: datetime.date, start: datetime.time, end: datetime.time, author: str, event_type: str
 ) -> str:
-    weekday = FRENCH_WEEKDAYS[date.weekday()]
-    month = FRENCH_MONTHS[date.month - 1]
-    return (
-        f"[{event_type}][{weekday} {date.day} {month}] {format_time(start)} - {format_time(end)} par {author}"
-    )
+    return f"[{event_type}][{format_day(date)}] {format_time(start)} - {format_time(end)} par {author}"
 
 
 def format_thread_content(event_type: str, name: str, date_str: str, comment: str) -> str:
@@ -132,6 +109,16 @@ reservations: ReservationStore = ReservationStore(
 )
 
 
+@tasks.loop(time=WAKE_UP_TIME)
+async def wake_up_threads() -> None:
+    """Every day at 13:00 (Paris), bump the quiet threads of upcoming events."""
+    # An exception escaping a py-cord loop stops it until the bot restarts.
+    try:
+        await wake_up_quiet_threads(bot, reservations, EVENTS_CHANNEL_ID, datetime.datetime.now(TIMEZONE))
+    except Exception:  # pylint: disable=broad-exception-caught
+        logging.exception("The daily thread wake-up failed; will retry tomorrow.")
+
+
 @bot.event
 async def on_ready() -> None:
     if bot.user is None:
@@ -143,6 +130,9 @@ async def on_ready() -> None:
         await reservations.connect()
     except Exception:  # pylint: disable=broad-exception-caught
         logging.exception("Could not connect to the database at startup; will retry on first use.")
+    # on_ready fires again on every gateway reconnect, and starting a running loop raises.
+    if not wake_up_threads.is_running():
+        wake_up_threads.start()
 
 
 @bot.slash_command(description="Dis bonjour au bot", guild_ids=GUILD_IDS)
