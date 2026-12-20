@@ -26,20 +26,28 @@ def make_event(start: int, end: int, **overrides: object) -> Reservation:
 @pytest.mark.parametrize(
     ("start", "end", "expected"),
     [
-        (14, 18, True),  # identical
-        (12, 15, True),  # runs into the beginning
-        (17, 20, True),  # starts before the end
-        (15, 16, True),  # inside
-        (10, 22, True),  # around
-        (10, 14, False),  # ends when the existing event starts
-        (18, 20, False),  # starts when the existing event ends
-        (8, 10, False),
+        ("14:00", "18:00", True),  # identical
+        ("12:00", "15:00", True),  # runs into the beginning
+        ("17:00", "20:00", True),  # starts before the end
+        ("15:00", "16:00", True),  # inside
+        ("10:00", "22:00", True),  # around
+        ("18:00", "20:00", True),  # starts when the existing event ends
+        ("18:30", "20:00", True),  # starts half an hour after
+        ("19:00", "20:00", True),  # starts one hour after
+        ("19:01", "20:00", False),  # starts more than one hour after
+        ("10:00", "14:00", True),  # ends when the existing event starts
+        ("10:00", "13:00", True),  # ends one hour before
+        ("10:00", "12:59", False),  # ends more than one hour before
     ],
 )
-async def test_find_overlaps_compares_hours(start: int, end: int, expected: bool) -> None:
+async def test_find_overlaps_includes_events_less_than_one_hour_apart(
+    start: str, end: str, expected: bool
+) -> None:
     store = make_store(make_event(14, 18))
 
-    overlaps = await find_overlaps(store, DAY, datetime.time(start), datetime.time(end))
+    overlaps = await find_overlaps(
+        store, DAY, datetime.time.fromisoformat(start), datetime.time.fromisoformat(end)
+    )
 
     assert bool(overlaps) is expected
     store.list_between.assert_awaited_once_with(DAY, DAY)
@@ -47,7 +55,7 @@ async def test_find_overlaps_compares_hours(start: int, end: int, expected: bool
 
 async def test_find_overlaps_returns_every_match_whatever_its_type() -> None:
     store = make_store(
-        make_event(14, 16, event_type="Tournoi"), make_event(8, 9), make_event(15, 18, event_type="Jeu Libre")
+        make_event(14, 16, event_type="Tournoi"), make_event(8, 12), make_event(15, 18, event_type="Jeu Libre")
     )
 
     overlaps = await find_overlaps(store, DAY, datetime.time(14), datetime.time(18))
@@ -78,6 +86,10 @@ def test_message_gives_details_author_and_thread_link() -> None:
     assert "<@111>" in message
     assert "4 tables" in message
     assert "https://discord.com/channels/7/42" in message
+
+
+def test_message_mentions_the_one_hour_margin() -> None:
+    assert "moins d'une heure" in format_overlap_message({42: make_event(14, 18)}, GUILD_ID)
 
 
 def test_message_omits_an_empty_comment() -> None:

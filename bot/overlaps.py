@@ -1,4 +1,4 @@
-"""Detection of events announced on an already taken time slot."""
+"""Detection of events announced on, or close to, an already taken time slot."""
 
 import datetime
 
@@ -10,6 +10,20 @@ MAX_TITLE_LENGTH = 100
 MAX_COMMENT_LENGTH = 150
 # Room kept for the "… et N autre(s)" line when there are too many events to list.
 MORE_LINE_LENGTH = 50
+# Events closer than this also conflict: an event ending at 17h is reported to one starting at
+# 17h, 17h30 or 18h, so that the organisers can agree on who welcomes the players.
+MARGIN = datetime.timedelta(hours=1)
+
+
+def _is_close(reservation: Reservation, date: datetime.date, start: datetime.time, end: datetime.time) -> bool:
+    if reservation.start_time is None or reservation.end_time is None:
+        return False
+    # time has no arithmetic: compare datetimes of the same day.
+    other_start = datetime.datetime.combine(date, reservation.start_time)
+    other_end = datetime.datetime.combine(date, reservation.end_time)
+    new_start = datetime.datetime.combine(date, start)
+    new_end = datetime.datetime.combine(date, end)
+    return other_start <= new_end + MARGIN and new_start <= other_end + MARGIN
 
 
 async def find_overlaps(
@@ -19,19 +33,16 @@ async def find_overlaps(
     end: datetime.time,
     exclude_thread_id: int | None = None,
 ) -> dict[int, Reservation]:
-    """Return {thread_id: reservation} for the events of `date` sharing some time with `start`-`end`.
+    """Return {thread_id: reservation} for the events of `date` overlapping `start`-`end`, or less
+    than MARGIN before or after it.
 
-    Back-to-back events do not overlap. Old reservations saved without times cannot be compared
+    Only the same day is checked, even near midnight. Old reservations saved without times cannot be compared
     and are ignored. `exclude_thread_id` is the event being edited, which cannot conflict with itself."""
     same_day = await store.list_between(date, date)
     return {
         thread_id: reservation
         for thread_id, reservation in same_day.items()
-        if thread_id != exclude_thread_id
-        and reservation.start_time is not None
-        and reservation.end_time is not None
-        and reservation.start_time < end
-        and start < reservation.end_time
+        if thread_id != exclude_thread_id and _is_close(reservation, date, start, end)
     }
 
 
@@ -55,7 +66,7 @@ def _format_event(thread_id: int, reservation: Reservation, guild_id: int | None
 
 def format_overlap_message(overlaps: dict[int, Reservation], guild_id: int | None) -> str:
     """Warning listing the existing events and asking to contact their organisers first."""
-    header = "⚠️ Il y a déjà un évènement sur ce créneau :"
+    header = "⚠️ Il y a déjà un évènement sur ce créneau, ou à moins d'une heure :"
     footer = "Contactez d'abord l'organisateur dans le thread pour vous coordonner."
     if len(overlaps) == 1:
         (reservation,) = overlaps.values()

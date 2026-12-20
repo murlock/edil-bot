@@ -25,8 +25,9 @@ nothing is saved. The bot replies privately with the details of the existing eve
 so that the organisers can talk first, and two buttons: change the request, or save it anyway. The buttons work
 for 24 hours, or until the bot restarts.
 
-All event types count; back-to-back events do not overlap. Only events stored by the bot are checked, not those
-created directly in WordPress.
+All event types count. Events less than 1 hour apart count too: an event ending at 17h is reported to one
+starting at 17h, 17h30 or 18h. Only events stored by the bot are checked, not those created directly in
+WordPress.
 
 ## Daily thread wake-up
 
@@ -44,7 +45,7 @@ reminder gets it again, before its new date.
 ```
 bot/
   main.py        # bot, slash commands, modals, entry point (python -m bot.main)
-  overlaps.py    # detection of events on an already taken slot
+  overlaps.py    # detection of events on, or close to, an already taken slot
   reminders.py   # wake-up of threads 7 days and 1 day before their event
   formatting.py  # French date/time formatting
   forms.py       # Discord views / form helpers
