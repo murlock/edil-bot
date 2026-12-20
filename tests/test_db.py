@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 
 from bot.db import Reservation, ReservationStore
+from tests.factories import make_reservation
 from tests.mysql_settings import MySQLSettings
 
 
@@ -332,3 +333,22 @@ async def test_migration_backfills_columns_on_older_table(mysql_settings: MySQLS
     finally:
         await migrated_store.delete(thread_id)
         await migrated_store.close()
+
+
+@pytest.mark.asyncio
+async def test_list_between_includes_both_bounds_and_nothing_else(store: ReservationStore) -> None:
+    first, last = datetime.date(2031, 3, 1), datetime.date(2031, 3, 8)
+    dates = [first - datetime.timedelta(days=1), first, last, last + datetime.timedelta(days=1), None]
+    saved = {_random_thread_id(): make_reservation(1, event_date=date) for date in dates}
+    try:
+        for thread_id, reservation in saved.items():
+            await store.save(thread_id, reservation)
+        expected = {
+            thread_id: reservation
+            for thread_id, reservation in saved.items()
+            if reservation.event_date in (first, last)
+        }
+        assert await store.list_between(first, last) == expected
+    finally:
+        for thread_id in saved:
+            await store.delete(thread_id)

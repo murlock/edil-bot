@@ -6,8 +6,9 @@ import pytest
 
 from bot import main
 from bot.db import Reservation
+from bot.forms import OverlapView
 from bot.wordpress import EventCalendar, UpdateResult
-from tests.factories import make_member, make_reservation
+from tests.factories import make_interaction, make_member, make_reservation
 
 AUTHOR_ID = 111
 OTHER_ID = 222
@@ -49,6 +50,7 @@ def reservation_store(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     store.get = AsyncMock(return_value=_make_reservation())
     store.get_events = AsyncMock(return_value={})
     store.save = AsyncMock()
+    store.list_between = AsyncMock(return_value={})
     monkeypatch.setattr(main, "reservations", store)
     return store
 
@@ -123,11 +125,7 @@ def _make_edit_modal(thread_id: int = 42, **field_overrides: str) -> main.EditMo
 
 @pytest.fixture(name="interaction")
 def interaction_fixture() -> MagicMock:
-    interaction = MagicMock()
-    interaction.user.name = "tester"
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
-    return interaction
+    return make_interaction()
 
 
 @pytest.mark.asyncio
@@ -288,3 +286,94 @@ async def test_edit_modal_credits_the_editor_not_the_author(
     assert "other_admin" in thread.edit.await_args.kwargs["reason"]
     assert "tester" in thread.edit.await_args.kwargs["name"]
     assert reservation_store.save.await_args.args[1].author_name == "tester"
+
+
+async def _submit_overlapping_edit(interaction: MagicMock, store: MagicMock) -> OverlapView:
+    """Move thread 42 from 10h-12h to 14h-16h, where thread 99 already is; return the buttons shown."""
+    interaction.client.get_channel.return_value = _make_thread()
+    other = _make_reservation(start_time=datetime.time(15), end_time=datetime.time(18))
+    store.list_between.return_value = {42: _make_reservation(), 99: other}
+    await _make_edit_modal(start="14:00", end="16:00").callback(interaction)
+    view = interaction.followup.send.await_args.kwargs["view"]
+    assert isinstance(view, OverlapView)
+    return view
+
+
+async def test_edit_modal_overlap_changes_nothing_and_links_the_existing_thread(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    await _submit_overlapping_edit(interaction, reservation_store)
+
+    thread = interaction.client.get_channel.return_value
+    thread.edit.assert_not_awaited()
+    thread.send.assert_not_awaited()
+    reservation_store.save.assert_not_awaited()
+    interaction.followup.send.assert_awaited_once()
+    assert "https://discord.com/channels/1/99" in interaction.followup.send.await_args.args[0]
+
+
+async def test_edit_force_button_saves_despite_the_overlap(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    view = await _submit_overlapping_edit(interaction, reservation_store)
+
+    await view.force_button.callback(interaction)
+
+    reservation_store.save.assert_awaited_once()
+    assert reservation_store.save.await_args.args[1].start_time == datetime.time(14)
+    interaction.client.get_channel.return_value.edit.assert_awaited_once()
+
+
+async def test_edit_change_button_reopens_the_filled_form(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    view = await _submit_overlapping_edit(interaction, reservation_store)
+
+    await view.change_button.callback(interaction)
+
+    modal = interaction.response.send_modal.await_args.args[0]
+    assert isinstance(modal, main.EditModal)
+    assert modal.thread_id == 42
+    assert modal.start.value == "14:00"
+
+
+async def test_edit_modal_does_not_conflict_with_itself(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    interaction.client.get_channel.return_value = _make_thread()
+    reservation_store.list_between.return_value = {42: _make_reservation()}
+
+    await _make_edit_modal(end="13:00").callback(interaction)
+
+    reservation_store.save.assert_awaited_once()
+
+
+async def test_edit_modal_same_slot_is_not_checked_again(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    """Fixing the title of an event whose overlap was already accepted must not warn again."""
+    interaction.client.get_channel.return_value = _make_thread()
+    reservation_store.list_between.return_value = {42: _make_reservation(), 99: _make_reservation()}
+
+    await _make_edit_modal(name="Titre corrigé").callback(interaction)
+
+    reservation_store.save.assert_awaited_once()
+
+
+async def test_edit_modal_db_unavailable_changes_nothing(
+    interaction: MagicMock,
+    reservation_store: MagicMock,  # pylint: disable=redefined-outer-name
+) -> None:
+    thread = _make_thread()
+    interaction.client.get_channel.return_value = thread
+    reservation_store.get.side_effect = RuntimeError("db down")
+
+    await _make_edit_modal().callback(interaction)
+
+    thread.edit.assert_not_awaited()
+    assert "temporairement indisponible" in interaction.followup.send.await_args.args[0]

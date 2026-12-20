@@ -10,10 +10,28 @@ services:
       - .env
     environment:
       DB_HOST: mysql
+      # Fake WordPress by default. Set these in .env to use real sites, or set
+      # WP_SITE2_URL to an empty value to run with a single site.
+      WP_SITE1_URL: ${WP_SITE1_URL:-http://fake-wordpress:8180/site1}
+      WP_SITE2_URL: ${WP_SITE2_URL:-http://fake-wordpress:8180/site2}
     depends_on:
+      fake-wordpress:
+        condition: service_started
       mysql:
         condition: service_healthy
     command: uv run watchfiles "python -m bot.main" bot
+    restart: unless-stopped
+
+  fake-wordpress:
+    build:
+      context: .
+      target: dev
+    command: uv run --no-sync python -m scripts.fake_wordpress --host 0.0.0.0 --data /data/events.json
+    ports:
+      - "127.0.0.1:8180:8180"
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - fake-wordpress:/data
     restart: unless-stopped
 
   mysql:
@@ -27,7 +45,7 @@ services:
     ports:
       - "127.0.0.1:3306:3306"
     volumes:
-      - /opt/edil-bot/mysql:/var/lib/mysql
+      - /opt/edil-bot-dev/mysql:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD:-changeme}"]
       interval: 5s
@@ -35,4 +53,5 @@ services:
       retries: 10
 
 volumes:
+  fake-wordpress:
   venv:

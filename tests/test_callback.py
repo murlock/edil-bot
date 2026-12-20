@@ -4,17 +4,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bot.forms import OverlapView
 from bot.main import ReservationModal
 from bot.wordpress import BotException, CreateResult, EventCalendar
-from tests.factories import make_reservation_modal
+from tests.factories import make_interaction, make_reservation, make_reservation_modal
 
 
 @pytest.fixture(name="interaction")
 def interaction_fixture() -> MagicMock:
-    interaction = MagicMock()
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
-    return interaction
+    return make_interaction()
 
 
 @pytest.fixture(name="thread")
@@ -50,6 +48,7 @@ def reservations_fixture() -> Iterator[MagicMock]:
         db.ping = AsyncMock()
         db.save = AsyncMock()
         db.save_event = AsyncMock()
+        db.list_between = AsyncMock(return_value={})
         yield db
 
 
@@ -123,3 +122,57 @@ async def test_callback_db_unavailable_publishes_nothing(
     reservations.save.assert_not_awaited()
     interaction.followup.send.assert_awaited_once()
     assert "temporairement indisponible" in interaction.followup.send.await_args.args[0]
+
+
+async def submit_overlapping(interaction: MagicMock, reservations: MagicMock) -> OverlapView:
+    """Submit a 10h-12h event on a day that already has one (thread 99), and return the buttons shown."""
+    reservations.list_between.return_value = {99: make_reservation(111)}
+    await make_modal().callback(interaction)
+    view = interaction.followup.send.await_args.kwargs["view"]
+    assert isinstance(view, OverlapView)
+    return view
+
+
+async def test_callback_overlap_publishes_nothing_and_links_the_existing_thread(
+    interaction: MagicMock, forum: MagicMock, wordpress: MagicMock, reservations: MagicMock
+) -> None:
+    wordpress.create_calendar_event = AsyncMock()
+
+    view = await submit_overlapping(interaction, reservations)
+
+    forum.create_thread.assert_not_awaited()
+    wordpress.create_calendar_event.assert_not_awaited()
+    reservations.save.assert_not_awaited()
+    assert view.force_button.label == "Créer quand même"
+    interaction.followup.send.assert_awaited_once()
+    assert "https://discord.com/channels/1/99" in interaction.followup.send.await_args.args[0]
+    assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
+
+
+async def test_force_button_creates_the_event_despite_the_overlap(
+    interaction: MagicMock, forum: MagicMock, wordpress: MagicMock, reservations: MagicMock
+) -> None:
+    wordpress.create_calendar_event = AsyncMock(return_value=CreateResult(events={}, failures={}))
+    view = await submit_overlapping(interaction, reservations)
+
+    await view.force_button.callback(interaction)
+
+    interaction.response.edit_message.assert_awaited_once_with(view=None)
+    assert view.is_finished()  # a second click must not create a second event
+    forum.create_thread.assert_awaited_once()
+    wordpress.create_calendar_event.assert_awaited_once()
+    reservations.save.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("forum", "wordpress")
+async def test_change_button_reopens_the_filled_form(interaction: MagicMock, reservations: MagicMock) -> None:
+    view = await submit_overlapping(interaction, reservations)
+
+    await view.change_button.callback(interaction)
+
+    modal = interaction.response.send_modal.await_args.args[0]
+    assert isinstance(modal, ReservationModal)
+    assert modal.name.value == "Test Event"
+    assert modal.start.value == "10:00"
+    assert modal.event_type == "Jeu Libre"
+    assert not view.is_finished()  # closing the form must leave the choice available

@@ -1,5 +1,5 @@
 import datetime
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
@@ -51,3 +51,15 @@ def make_reservation(author_id: int, **overrides: object) -> Reservation:
     }
     fields.update(overrides)
     return Reservation(author_id=author_id, **fields)  # type: ignore[arg-type]  # test-only overrides
+
+
+def make_interaction() -> MagicMock:
+    """A Discord interaction by "tester" in guild 1, recording every reply."""
+    interaction = MagicMock()
+    interaction.user.name = "tester"
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    interaction.guild_id = 1
+    interaction.response.edit_message = AsyncMock()
+    interaction.response.send_modal = AsyncMock()
+    return interaction

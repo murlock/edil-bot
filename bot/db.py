@@ -221,6 +221,34 @@ class ReservationStore:
                     comment=row[7],
                 )
 
+    async def list_between(self, start: datetime.date, end: datetime.date) -> dict[int, Reservation]:
+        """Return {thread_id: reservation} for events dated from `start` to `end`, both included."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    SELECT thread_id, author_id, author_name, event_title, event_type,
+                           event_date, start_time, end_time, comment
+                    FROM reservations WHERE event_date BETWEEN %s AND %s
+                    ORDER BY event_date, start_time
+                    """,
+                    (start, end),
+                )
+                return {
+                    row[0]: Reservation(
+                        author_id=row[1],
+                        author_name=row[2],
+                        event_title=row[3],
+                        event_type=row[4],
+                        event_date=row[5],
+                        start_time=_to_time(row[6]),
+                        end_time=_to_time(row[7]),
+                        comment=row[8],
+                    )
+                    for row in await cur.fetchall()
+                }
+
     async def delete(self, thread_id: int) -> None:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
