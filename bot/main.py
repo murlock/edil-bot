@@ -112,7 +112,7 @@ reservations: ReservationStore = ReservationStore(
 
 @tasks.loop(time=WAKE_UP_TIME)
 async def wake_up_threads() -> None:
-    """Every day at 13:00 (Paris), bump the threads of the events taking place in 7 days."""
+    """Every day at 13:00 (Paris), bump the threads of the events taking place in 7 days or tomorrow."""
     # An exception escaping a py-cord loop stops it until the bot restarts.
     try:
         await wake_up_upcoming_threads(bot, reservations, EVENTS_CHANNEL_ID, datetime.datetime.now(TIMEZONE))

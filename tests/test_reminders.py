@@ -39,8 +39,17 @@ def _make_client(*channels: MagicMock | Exception) -> MagicMock:
 
 
 def _make_store(found: dict[int, Reservation]) -> MagicMock:
+    """A store whose list_between filters `found` by date, like the real query."""
+
+    async def list_between(start: datetime.date, end: datetime.date) -> dict[int, Reservation]:
+        return {
+            thread_id: reservation
+            for thread_id, reservation in found.items()
+            if reservation.event_date is not None and start <= reservation.event_date <= end
+        }
+
     store = MagicMock()
-    store.list_between = AsyncMock(return_value=found)
+    store.list_between = AsyncMock(side_effect=list_between)
     return store
 
 
@@ -68,10 +77,11 @@ async def test_reminder_never_mentions_anyone() -> None:
     assert thread.send.await_args.kwargs["allowed_mentions"].to_dict() == {"parse": []}
 
 
-async def test_reads_only_events_exactly_seven_days_ahead() -> None:
+async def test_reads_only_events_seven_days_and_one_day_ahead() -> None:
     store = _make_store({})
     await reminders.wake_up_upcoming_threads(_make_client(), store, FORUM_ID, NOW)
-    store.list_between.assert_awaited_once_with(datetime.date(2026, 12, 20), datetime.date(2026, 12, 20))
+    week, tomorrow = datetime.date(2026, 12, 20), datetime.date(2026, 12, 14)
+    assert [call.args for call in store.list_between.await_args_list] == [(week, week), (tomorrow, tomorrow)]
 
 
 async def test_archived_thread_is_woken_up() -> None:
@@ -146,3 +156,38 @@ async def test_on_ready_starts_the_job_only_once(monkeypatch: pytest.MonkeyPatch
         assert main.wake_up_threads.is_running()
     finally:
         main.wake_up_threads.cancel()
+
+
+def _tomorrow(**overrides: object) -> Reservation:
+    return _upcoming(**{"event_date": TODAY + datetime.timedelta(days=1), **overrides})
+
+
+async def test_event_of_tomorrow_gets_its_own_reminder() -> None:
+    thread = _make_thread()
+    await _run(thread, _tomorrow(event_title="Soirée Catan"))
+    thread.send.assert_awaited_once()
+    assert thread.send.await_args.args[0] == (
+        "👋 C'est demain ! L'ouverture « Soirée Catan » a lieu lundi 14 décembre, 10h - 12h. Qui vient ?"
+    )
+
+
+async def test_reminder_of_tomorrow_never_mentions_anyone() -> None:
+    thread = _make_thread()
+    await _run(thread, _tomorrow(event_title="@everyone"))
+    assert thread.send.await_args.kwargs["allowed_mentions"].to_dict() == {"parse": []}
+
+
+async def test_both_reminders_are_sent_in_the_same_run() -> None:
+    week_thread = _make_thread()
+    tomorrow_thread = _make_thread(thread_id=43)
+    store = _make_store({THREAD_ID: _upcoming(), 43: _tomorrow()})
+    await reminders.wake_up_upcoming_threads(_make_client(week_thread, tomorrow_thread), store, FORUM_ID, NOW)
+    assert "approche" in week_thread.send.await_args.args[0]
+    assert "C'est demain" in tomorrow_thread.send.await_args.args[0]
+
+
+@pytest.mark.parametrize("thread_kwargs", [{"locked": True}, {"parent_id": FORUM_ID + 1}])
+async def test_reminder_of_tomorrow_skips_locked_or_foreign_threads(thread_kwargs: dict[str, int]) -> None:
+    thread = _make_thread(**thread_kwargs)  # type: ignore[arg-type]  # mypy cannot match the kwargs dict
+    await _run(thread, _tomorrow())
+    thread.send.assert_not_awaited()

@@ -31,11 +31,13 @@ created directly in WordPress.
 ## Daily thread wake-up
 
 Every day at 13:00 (Europe/Paris), the bot posts a reminder in the thread of each event taking place exactly
-7 days later, even if the thread is active. This reopens the thread if Discord archived it, and moves it to the
-top of the forum when the forum is sorted by recent activity. Locked threads are skipped.
+7 days later, and another one, "C'est demain !", in the thread of each event taking place the next day. Both are
+posted even if the thread is active. This reopens the thread if Discord archived it, and moves it to the top of
+the forum when the forum is sorted by recent activity. Locked threads are skipped.
 
-Each event gets one reminder, or none if it is announced less than 7 days ahead or if the bot is down at 13:00
-that day. An event postponed with `/edit` after its reminder gets another one, 7 days before its new date.
+Each event gets at most these two reminders: none for a date that is already less than 7 days (or 1 day) away
+when the event is announced, or when the bot is down at 13:00 that day. An event postponed with `/edit` after a
+reminder gets it again, before its new date.
 
 ## Project structure
 
@@ -43,7 +45,7 @@ that day. An event postponed with `/edit` after its reminder gets another one, 7
 bot/
   main.py        # bot, slash commands, modals, entry point (python -m bot.main)
   overlaps.py    # detection of events on an already taken slot
-  reminders.py   # wake-up of threads 7 days before their event
+  reminders.py   # wake-up of threads 7 days and 1 day before their event
   formatting.py  # French date/time formatting
   forms.py       # Discord views / form helpers
   db.py          # MySQL reservation store (schema is created/migrated at startup)
